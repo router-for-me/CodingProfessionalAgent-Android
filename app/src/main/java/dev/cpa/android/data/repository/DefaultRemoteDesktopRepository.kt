@@ -594,7 +594,7 @@ class DefaultRemoteDesktopRepository(
             for ((id, session) in fresh) {
                 val store = threads[life.id to id] ?: continue
                 val watermark = store.readThrough
-                if (watermark != null && session.unread != "read" && session.updatedAt > watermark &&
+                if (watermark != null && session.unread != "read" && session.updatedAt > watermark && !isBot(life.id, id) &&
                     !store.state.value.running && viewers[life.id to id] == null && id !in life.viewReads) {
                     // A rename and a new reply both advance updatedAt while this client is offline.
                     // The reload below checks the entries before flushing the old read.
@@ -1505,10 +1505,9 @@ class DefaultRemoteDesktopRepository(
     }
     // Entry persistence can advance the SQLite row after its last meta-updated broadcast.
     // Reading a cached timestamp and writing it back would move the conversation backwards.
-    private suspend fun readSortTime(rpc: DesktopRpcClient, sessionId: String): Long? {
+    private suspend fun readSessionRow(rpc: DesktopRpcClient, sessionId: String): JsonObject {
         val rows = rpc.call("session:listSessions") as? JsonArray ?: error("Invalid session catalog")
-        val row = rows.objects().find { it.str("id") == sessionId } ?: error("Session missing")
-        return (row["updatedAt"] as? JsonPrimitive)?.longOrNull
+        return rows.objects().find { it.str("id") == sessionId } ?: error("Session missing")
     }
 
     /** Idempotent read-state sync must never make prompt delivery unknown or replay a prompt. */
@@ -1528,7 +1527,8 @@ class DefaultRemoteDesktopRepository(
             var succeeded = false
             try {
                 val repair = retry ?: run {
-                    val serverTime = readSortTime(rpc, sessionId)
+                    val row = readSessionRow(rpc, sessionId)
+                    val serverTime = (row["updatedAt"] as? JsonPrimitive)?.longOrNull
                     val updatedAt = synchronized(lock) {
                         if (!current(life, rpc) || store.deleted) return@launch
                         if (store.unreadRun !== runAtRead) {
@@ -1536,6 +1536,17 @@ class DefaultRemoteDesktopRepository(
                             return@launch
                         }
                         val latest = rawSessions[life.id].orEmpty().find { it.id == sessionId } ?: return@launch
+                        if (viewers[life.id to sessionId] == null && isBot(life.id, sessionId)) {
+                            val newer = if (latest === before) parseSession(row) else latest
+                            if (newer != null && newer.unread != "read" && newer.updatedAt > before.updatedAt) {
+                                store.readThrough = null
+                                store.viewedAt = null
+                                if (latest === before) rawSessions += life.id to rawSessions.getValue(life.id).map {
+                                    if (it === before) newer else it
+                                }
+                                return@launch
+                            }
+                        }
                         if (latest === before) serverTime ?: before.updatedAt else latest.updatedAt
                     }
                     rpc.call("session:setMeta", listOf(buildJsonObject {
@@ -1606,7 +1617,7 @@ class DefaultRemoteDesktopRepository(
         try {
             outstanding.joinAll()
             val before = synchronized(lock) { rawSessions[connectionId]?.find { it.id == sessionId } }
-            val serverTime = readSortTime(rpc, sessionId)
+            val serverTime = (readSessionRow(rpc, sessionId)["updatedAt"] as? JsonPrimitive)?.longOrNull
             val patch = synchronized(lock) {
                 if (!current(life, rpc) || store.deleted) throw Disconnected()
                 if (store.unreadRun !== mark.run || store.viewEpoch != mark.epoch) return
@@ -1685,7 +1696,11 @@ class DefaultRemoteDesktopRepository(
                 val viewedAt = store?.viewedAt
                 if (incoming != null && incoming.unread != "read" && store != null && viewedAt != null &&
                     viewers[life.id to id] == null && read == null) {
-                    if (previous != null && incoming.updatedAt > maxOf(previous.updatedAt, viewedAt)) {
+                    if (incoming.updatedAt > viewedAt && (incoming.isBotSession || isBot(life.id, id))) {
+                        // Desktop marks only visible Bot activity unread. An older entry snapshot cannot refute it.
+                        store.readEcho = null
+                        store.viewedAt = null
+                    } else if (previous != null && incoming.updatedAt > maxOf(previous.updatedAt, viewedAt)) {
                         store.readEcho = ReadEcho(viewedAt, incoming)
                         scheduleReload(life, rpc, id, 0)
                     } else if (incoming.updatedAt == previous?.updatedAt) {

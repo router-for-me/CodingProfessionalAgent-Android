@@ -127,6 +127,35 @@ class RemoteCapabilitiesRepositoryTest {
         }
     }
 
+    @Test fun newerBotUnreadSurvivesReconnectAndMetadataAheadOfHistory() = runTest {
+        fun session(time: Int) = """{"id":"s","botId":"b","unread":true,"updatedAt":$time}"""
+        val wire = Wire().apply { sessions = "[${session(100)}]" }
+        val repo = DefaultRemoteDesktopRepository(Vault(), backgroundScope) { wire }
+        runCurrent(); repo.onForeground(); runCurrent()
+        repo.onBackground()
+        repo.beginViewing("c", "s"); repo.endViewing("c", "s")
+        wire.sessions = "[${session(200)}]"
+        repo.onForeground(); runCurrent()
+        fun unread() = repo.sessions.value.getValue("c").single().unread
+        fun writes() = wire.calls.count { it["method"] == JsonPrimitive("session:setMeta") }
+        assertEquals("unread", unread())
+        assertEquals(0, writes())
+
+        repo.beginViewing("c", "s"); runCurrent(); repo.endViewing("c", "s")
+        assertEquals("read", unread())
+        assertEquals(1, writes())
+        wire.event("session:meta-updated", session(300)); runCurrent()
+        assertEquals("unread", unread())
+        assertEquals(1, writes())
+
+        repo.beginViewing("c", "s"); repo.endViewing("c", "s")
+        wire.sessions = "[${session(400)}]"
+        runCurrent()
+        assertEquals(400L, repo.sessions.value.getValue("c").single().updatedAt)
+        assertEquals("unread", unread())
+        assertEquals(1, writes())
+    }
+
     @Test fun botMessagesQueueWithoutProjectOrSpeedAndSilentRunsStayRead() = runTest {
         val wire = Wire().apply {
             bots = """[{"id":"b","sessionId":"s","modelId":"m","reasoningEffort":"high"}]"""
