@@ -25,6 +25,7 @@ class RemoteCapabilitiesRepositoryTest {
         var botReply = "true"
         var projects = "[]"
         var snapshot = """{"entries":[]}"""
+        var dropNextMeta = false
         var hold = false
         var models = """[{"id":"m","supportsFast":true,"reasoningLevels":[{"id":"medium"},{"id":"high"},{"id":"ultra"}]}]"""
         override suspend fun authenticate(password: String) = Unit
@@ -38,6 +39,10 @@ class RemoteCapabilitiesRepositoryTest {
                     val call = Json.parseToJsonElement(text).jsonObject
                     calls += call
                     val method = call["method"]!!.jsonPrimitive.content
+                    if (method == "session:setMeta" && dropNextMeta) {
+                        dropNextMeta = false
+                        return true
+                    }
                     val result = when (method) {
                         "session:search" -> """[{"sessionId":"s","title":"Found","matchType":"content","snippet":"text","updatedAt":12}]"""
                         "bot:list" -> bots ?: "null"
@@ -136,6 +141,17 @@ class RemoteCapabilitiesRepositoryTest {
         wire.runs = "null"
         assertTrue(runCatching { repo.archiveCompleted("c", null) }.isFailure)
         assertFalse(wire.calls.any { it["method"] == JsonPrimitive("session:setMeta") })
+    }
+
+    @Test fun archiveContinuesAfterLostReceiptWithoutRetrying() = runTest {
+        val wire = Wire().apply { sessions = """[{"id":"a"},{"id":"b"}]""" }
+        val repo = DefaultRemoteDesktopRepository(Vault(), backgroundScope) { wire }
+        runCurrent(); repo.onForeground(); runCurrent()
+        wire.dropNextMeta = true
+        assertEquals(ArchiveResult(2, 1), repo.archiveCompleted("c", null))
+        val writes = wire.calls.filter { it["method"] == JsonPrimitive("session:setMeta") }
+        assertEquals(listOf("a", "b"), writes.map { it["args"]!!.jsonArray.single().jsonObject["id"]!!.jsonPrimitive.content })
+        assertTrue(repo.observeThread("c", "a").value.outcomeUnknown)
     }
 
     @Test fun archiveCompletedIncludesPinnedButSkipsBotsRunningChildrenAndOtherGroups() = runTest {

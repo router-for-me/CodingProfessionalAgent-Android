@@ -1455,6 +1455,8 @@ class DefaultRemoteDesktopRepository(
                     if (latest.updatedAt > 0) put("updatedAt", latest.updatedAt)
                 })
                 succeeded++
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive() // Only this write timed out; its outcome stays unknown.
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { /* Independent writes: never retry a missing receipt. */ }
         }
