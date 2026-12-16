@@ -872,7 +872,7 @@ class DefaultRemoteDesktopRepository(
             if (edit != null || !store.state.value.running) null else RemoteEntry(
                 requireNotNull(request.str("userEntryId")), "user", text,
                 images = encoded.map { RemoteSentImage(requireNotNull(it.str("data")), requireNotNull(it.str("mimeType"))) },
-                skillReferences = references, pendingStatus = request.str("followUpMode") ?: "pending",
+                skillReferences = references, pendingStatus = "pending",
                 details = RemoteEntryDetails(createdAt = request["userEntryCreatedAt"]?.jsonPrimitive?.doubleOrNull,
                     visibility = request.str("followUpMode")?.let { "visible" })
             ).also {
@@ -884,6 +884,16 @@ class DefaultRemoteDesktopRepository(
         try {
             if (images.isEmpty()) mutation(life, rpc, sessionId, "session:delegateRun", payload)
             else withContext(Dispatchers.Default) { mutation(life, rpc, sessionId, "session:delegateRun", payload) }
+            // Until acceptance, only a desktop event can promote an optimistic entry to queued.
+            if (followUpEntry != null && request.str("followUpMode") == "queue") synchronized(lock) {
+                val store = threads[connectionId to sessionId] ?: return@synchronized
+                val entries = store.state.value.entries
+                if (entries.any { it === followUpEntry }) {
+                    val queued = followUpEntry.copy(pendingStatus = "queue")
+                    store.overlay?.set(queued.id, queued)
+                    store.state.value = store.state.value.copy(entries = entries.map { if (it === followUpEntry) queued else it })
+                }
+            }
         } catch (failure: Exception) {
             synchronized(lock) {
                 val store = threads[connectionId to sessionId]

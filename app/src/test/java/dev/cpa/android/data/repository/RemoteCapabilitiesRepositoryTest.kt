@@ -103,6 +103,30 @@ class RemoteCapabilitiesRepositoryTest {
         assertFalse(caps().showsBots)
     }
 
+    @Test fun botRejectionRemovesOnlyUnconfirmedFollowUps() = runTest {
+        val wire = Wire().apply { sessions = """[{"id":"s","botId":"b","modelId":"m"}]""" }
+        val repo = DefaultRemoteDesktopRepository(Vault(), backgroundScope) { wire }
+        runCurrent(); repo.onForeground(); runCurrent()
+        wire.event("session:run-status", """{"sessionId":"s","runId":"r","status":"running"}"""); runCurrent()
+        val thread = repo.observeThread("c", "s")
+        wire.hold = true
+        for (confirmed in listOf(false, true)) {
+            val sent = async { runCatching { repo.sendFollowUp("c", "s", "hello", emptyList(), emptyList()) } }
+            runCurrent()
+            val call = wire.calls.last()
+            val entry = thread.value.entries.single()
+            if (confirmed) {
+                wire.event("session:stream-event", """{"sessionId":"s","runId":"r","event":{"type":"follow-up-pending",
+                    "userEntryId":"${entry.id}","pendingStatus":"queue","createdAt":123}}""")
+                runCurrent()
+            }
+            wire.listener.onText("""{"type":"rpc_error","id":${call["id"]},"error":"denied"}""")
+            assertTrue(sent.await().isFailure)
+            if (confirmed) assertEquals("queue", thread.value.entries.single().pendingStatus)
+            else assertTrue(thread.value.entries.isEmpty())
+        }
+    }
+
     @Test fun botMessagesQueueWithoutProjectOrSpeedAndSilentRunsStayRead() = runTest {
         val wire = Wire().apply {
             bots = """[{"id":"b","sessionId":"s","modelId":"m","reasoningEffort":"high"}]"""
