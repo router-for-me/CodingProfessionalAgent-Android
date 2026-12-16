@@ -1225,7 +1225,10 @@ class DefaultRemoteDesktopRepository(
     private suspend fun mutation(life: Lifetime, rpc: DesktopRpcClient, session: String, method: String, args: List<JsonElement>, timeoutMillis: Long = 30_000): JsonElement {
         synchronized(lock) {
             if (!current(life, rpc)) throw Disconnected()
-            check(!thread(life.id, session).state.value.outcomeUnknown) { "请先刷新并确认上次操作结果" }
+            // Archiving an unopened chat must not subscribe future refreshes to its full history.
+            val archive = method == "session:setMeta" && (args.singleOrNull() as? JsonObject)?.containsKey("archivedAt") == true
+            val store = if (archive) threads[life.id to session] else thread(life.id, session)
+            check(store?.state?.value?.outcomeUnknown != true) { "请先刷新并确认上次操作结果" }
             life.mutations[session] = (life.mutations[session] ?: 0) + 1
         }
         try {
@@ -1238,9 +1241,10 @@ class DefaultRemoteDesktopRepository(
             val unknown = e !is RemoteRpcFailure
             synchronized(lock) {
                 if (current(life, rpc)) {
-                    val store = thread(life.id, session)
-                    if (unknown) markUnknown(store)
-                    else store.state.value = store.state.value.copy(error = RemoteProblem.RequestRejected)
+                    if (unknown) markUnknown(thread(life.id, session))
+                    else threads[life.id to session]?.let { store ->
+                        store.state.value = store.state.value.copy(error = RemoteProblem.RequestRejected)
+                    }
                 }
             }
             if (e is CancellationException) throw e

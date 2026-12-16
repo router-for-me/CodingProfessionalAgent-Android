@@ -154,6 +154,18 @@ class RemoteCapabilitiesRepositoryTest {
         assertTrue(repo.observeThread("c", "a").value.outcomeUnknown)
     }
 
+    @Test fun archiveDoesNotLoadUnopenedHistoriesOnRefresh() = runTest {
+        val wire = Wire().apply { sessions = """[{"id":"opened"},{"id":"unopened"}]""" }
+        val repo = DefaultRemoteDesktopRepository(Vault(), backgroundScope) { wire }
+        runCurrent(); repo.onForeground(); runCurrent()
+        repo.observeThread("c", "opened")
+        assertEquals(ArchiveResult(2, 2), repo.archiveCompleted("c", null))
+        wire.sessions = "[]"
+        repo.refresh("c")
+        val reads = wire.calls.filter { it["method"] == JsonPrimitive("session:get") }
+        assertEquals(JsonPrimitive("opened"), reads.single()["args"]!!.jsonArray.single())
+    }
+
     @Test fun archiveCompletedIncludesPinnedButSkipsBotsRunningChildrenAndOtherGroups() = runTest {
         val wire = Wire().apply {
             runs = """[{"sessionId":"busy","runId":"r","status":"running"}]"""
