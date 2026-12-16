@@ -26,7 +26,12 @@ data class RemoteDirectoryEntry(val name: String, val isDirectory: Boolean)
 data class RemoteSession(val id: String, val title: String, val projectId: String? = null, val branch: String? = null,
     val modelId: String? = null, val reasoningEffort: String? = null, val speed: String? = null,
     val pinned: Boolean = false, val archivedAt: Long? = null, val unread: String = "read", val updatedAt: Long = 0,
-    val workLocation: String? = null, val worktreePath: String? = null, val environmentId: String? = null, val createdAt: Long = 0)
+    val workLocation: String? = null, val worktreePath: String? = null, val environmentId: String? = null, val createdAt: Long = 0,
+    val botId: String? = null) {
+    val isBotSession get() = !botId.isNullOrBlank()
+    fun inActiveGroup(project: String?) = !isBotSession && (archivedAt ?: 0) <= 0 && projectId == project
+}
+data class ArchiveResult(val attempted: Int, val succeeded: Int)
 data class RemoteBranches(val current: String? = null, val names: List<String> = emptyList())
 data class RemoteWorktreeFork(val branch: String, val environmentId: String? = null)
 data class RemoteNewSessionOptions(val projectId: String? = null, val branch: String? = null,
@@ -96,6 +101,7 @@ interface RemoteDesktopRepository {
     suspend fun setSessionRuntime(connectionId: String, sessionId: String, modelId: String? = null, reasoningEffort: String? = null, speed: String? = null): Unit = throw UnsupportedOperationException()
     suspend fun renameSession(connectionId: String, sessionId: String, title: String): Unit = throw UnsupportedOperationException()
     suspend fun setSessionPinned(connectionId: String, sessionId: String, pinned: Boolean): Unit = throw UnsupportedOperationException()
+    suspend fun archiveCompleted(connectionId: String, projectId: String?): ArchiveResult = throw UnsupportedOperationException()
     suspend fun archiveSession(connectionId: String, sessionId: String): Unit = throw UnsupportedOperationException()
     suspend fun moveSession(connectionId: String, sessionId: String, projectId: String?): Unit = throw UnsupportedOperationException()
     /** Balanced foreground reader ownership; opening data for inspection is not viewing it. */

@@ -398,4 +398,9 @@
     <string name="ui_worktree_title">"在新工作树中继续"</string>
     <string name="ui_worktree_without_env_detail">"仅创建独立的 Git 工作树，不运行设置脚本"</string>
     <string name="ui_worktree_without_env_title">"不使用环境工作"</string>
+    <string name="archive_completed">归档所有已完成会话</string>
+    <string name="archive_completed_none">该项目下没有可归档的会话</string>
+    <string name="archive_completed_none_unassigned">没有可归档的未分类会话</string>
+    <string name="archive_completed_success">已归档 %1$d 个会话</string>
+    <string name="archive_completed_partial">已确认归档 %1$d/%2$d 个会话</string>
 </resources>

@@ -96,6 +96,7 @@ fun RemoteHomeRoute(vm: RemoteHomeViewModel, onThread: (String, String) -> Unit,
     }
     val c = Cpa.colors
     val notice = rememberNotice()
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val clipboard = LocalClipboardManager.current
     val copied = stringResource(R.string.ui_common_copied_to_clipboard)
     fun copy(text: String?) { if (!text.isNullOrEmpty()) { clipboard.setText(AnnotatedString(text)); notice.show(copied) } }
@@ -185,10 +186,23 @@ fun RemoteHomeRoute(vm: RemoteHomeViewModel, onThread: (String, String) -> Unit,
                                             vm.toggleGroup(key)
                                         },
                                         onNew = { vm.newThread.open(connection.id, project?.id) },
-                                        menu = project?.let { p -> { dismiss -> ProjectMenuItems(p, dismiss,
-                                            onPin = { vm.pinProject(connection.id, p.id, !p.pinned) },
-                                            onEdit = { vm.projectEditor.open(connection.id, p) },
-                                            onRemove = { removal = connection.id to p }) } })
+                                        menu = { dismiss -> ProjectMenuItems(project, dismiss,
+                                            canArchive = !operation.pending && connection.phase == ConnectionPhase.Connected &&
+                                                sessions[connection.id].orEmpty().any { it.inActiveGroup(project?.id) },
+                                            onArchive = {
+                                                vm.archiveCompleted(connection.id, project?.id) { result ->
+                                                    val message = when {
+                                                        result.succeeded < result.attempted -> R.string.archive_completed_partial
+                                                        result.succeeded > 0 -> R.string.archive_completed_success
+                                                        project == null -> R.string.archive_completed_none_unassigned
+                                                        else -> R.string.archive_completed_none
+                                                    }
+                                                    notice.show(resources.getString(message, result.succeeded, result.attempted))
+                                                }
+                                            },
+                                            onPin = { vm.pinProject(connection.id, it.id, !it.pinned) },
+                                            onEdit = { vm.projectEditor.open(connection.id, it) },
+                                            onRemove = { removal = connection.id to it }) })
                                 }
                                 if (!collapsed) {
                                     items(if (expanded) threads else threads.take(limit), key = { homeKey("session", connection.id, it.id) }) { session ->
@@ -377,10 +391,14 @@ private fun ProjectHeader(project: RemoteProject?, connection: ConnectionSummary
 }
 
 @Composable
-private fun ColumnScope.ProjectMenuItems(project: RemoteProject, dismiss: () -> Unit, onPin: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit) {
-    CpaMenuItem(stringResource(if (project.pinned) R.string.ui_project_unpin else R.string.ui_project_pin), if (project.pinned) CpaIcons.PinOff else CpaIcons.Pin) { dismiss(); onPin() }
-    CpaMenuItem(stringResource(R.string.ui_project_edit), CpaIcons.Gear) { dismiss(); onEdit() }
-    CpaMenuItem(stringResource(R.string.ui_project_remove), CpaIcons.Close, destructive = true) { dismiss(); onRemove() }
+private fun ColumnScope.ProjectMenuItems(project: RemoteProject?, dismiss: () -> Unit, canArchive: Boolean, onArchive: () -> Unit,
+    onPin: (RemoteProject) -> Unit, onEdit: (RemoteProject) -> Unit, onRemove: (RemoteProject) -> Unit) {
+    if (project != null) CpaMenuItem(stringResource(if (project.pinned) R.string.ui_project_unpin else R.string.ui_project_pin),
+        if (project.pinned) CpaIcons.PinOff else CpaIcons.Pin) { dismiss(); onPin(project) }
+    CpaMenuItem(stringResource(R.string.archive_completed), CpaIcons.Archive, enabled = canArchive) { dismiss(); onArchive() }
+    if (project == null) return
+    CpaMenuItem(stringResource(R.string.ui_project_edit), CpaIcons.Gear) { dismiss(); onEdit(project) }
+    CpaMenuItem(stringResource(R.string.ui_project_remove), CpaIcons.Close, destructive = true) { dismiss(); onRemove(project) }
 }
 
 private class SessionActions(val content: @Composable ColumnScope.(dismiss: () -> Unit) -> Unit)

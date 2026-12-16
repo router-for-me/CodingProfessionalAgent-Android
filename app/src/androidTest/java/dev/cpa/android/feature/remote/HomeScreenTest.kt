@@ -96,6 +96,7 @@ class HomeScreenTest {
         compose.onNodeWithText("归档聊天").performClick()
         compose.waitUntil(5_000) { "archive:s" in repo.calls }
         compose.onNodeWithTag(homeKey("group", "c", "p")).performTouchInput { longClick() }
+        compose.onNodeWithText("归档所有已完成会话").assertIsEnabled()
         compose.onNodeWithText("移除项目").performClick()
         compose.onNodeWithText("移除 Project？").assertExists()
         compose.runOnIdle { assertFalse(repo.calls.any { it.startsWith("removeProject") }) }

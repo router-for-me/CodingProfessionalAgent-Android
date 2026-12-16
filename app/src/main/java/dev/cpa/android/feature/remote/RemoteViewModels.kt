@@ -71,6 +71,9 @@ class RemoteHomeViewModel(private val saved: SavedStateHandle, private val remot
     fun moveSession(connection: String, session: String, projectId: String?) = perform(true) { remote.moveSession(connection, session, projectId) }
     fun renameSession(connection: String, session: String, title: String) = perform(true) { remote.renameSession(connection, session, title) }
     fun markUnread(connection: String, session: String, unread: Boolean) = perform(true) { remote.setSessionUnread(connection, session, unread) }
+    fun archiveCompleted(connection: String, project: String?, report: (ArchiveResult) -> Unit) = perform(true) {
+        report(remote.archiveCompleted(connection, project))
+    }
     fun archiveSession(connection: String, session: String) = perform(true) { remote.archiveSession(connection, session) }
     fun pinProject(connection: String, project: String, pinned: Boolean) = perform(true) { remote.setProjectPinned(connection, project, pinned) }
     fun removeProject(connection: String, project: String) = perform(true) { remote.removeProject(connection, project) }

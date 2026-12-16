@@ -20,6 +20,7 @@ class RemoteCapabilitiesRepositoryTest {
         val calls = mutableListOf<JsonObject>()
         var reject = false
         var sessions = """[{"id":"s","title":"Session","modelId":"m","reasoningEffort":"medium","speed":"standard","updatedAt":123}]"""
+        var runs = "[]"
         var projects = "[]"
         var snapshot = """{"entries":[]}"""
         var hold = false
@@ -37,7 +38,7 @@ class RemoteCapabilitiesRepositoryTest {
                     val method = call["method"]!!.jsonPrimitive.content
                     val result = when (method) {
                         "session:search" -> """[{"sessionId":"s","title":"Found","matchType":"content","snippet":"text","updatedAt":12}]"""
-                        "session:getActiveRuns" -> "[]"
+                        "session:getActiveRuns" -> runs
                         "session:listSessions" -> sessions
                         "session:get" -> snapshot
                         "kvstore:get" -> when (call["args"]!!.jsonArray[0].jsonPrimitive.content) {
@@ -58,6 +59,21 @@ class RemoteCapabilitiesRepositoryTest {
             put("type", "event"); put("event", buildJsonObject { put("kind", kind); put("data", data) })
         }.toString())
         fun lastArgs() = calls.last()["args"]!!.jsonArray
+    }
+    @Test fun archiveCompletedIncludesPinnedButSkipsBotsRunningChildrenAndOtherGroups() = runTest {
+        val wire = Wire().apply {
+            runs = """[{"sessionId":"busy","runId":"r","status":"running"}]"""
+            sessions = """[{"id":"pin","pinned":true,"projectId":"p","updatedAt":123},
+                {"id":"busy","projectId":"p"},{"id":"bot","botId":"b","projectId":"p"},
+                {"id":"child","parentSessionId":"pin"},{"id":"unknown","projectId":"missing"},{"id":"free"}]"""
+        }
+        val repo = DefaultRemoteDesktopRepository(Vault(), backgroundScope) { wire }
+        runCurrent(); repo.onForeground(); runCurrent()
+        assertEquals(ArchiveResult(1, 1), repo.archiveCompleted("c", "p"))
+        assertEquals(JsonPrimitive(123), wire.lastArgs().single().jsonObject["updatedAt"])
+        assertEquals(ArchiveResult(0, 0), repo.archiveCompleted("c", "p"))
+        assertEquals(ArchiveResult(1, 1), repo.archiveCompleted("c", null))
+        assertEquals(setOf("busy", "bot", "unknown"), repo.sessions.value["c"]!!.map { it.id }.toSet())
     }
     @Test fun configuredCreationProjectsMetadataBeforeFirstSendWithoutBroadcast() = runTest {
         val wire = Wire().apply { projects = """[{"id":"p","name":"Project"}]""" }

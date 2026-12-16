@@ -1334,6 +1334,34 @@ class DefaultRemoteDesktopRepository(
     }
     override suspend fun setSessionPinned(connectionId: String, sessionId: String, pinned: Boolean) =
         setMeta(connectionId, sessionId, buildJsonObject { put("pinned", pinned) })
+    override suspend fun archiveCompleted(connectionId: String, projectId: String?): ArchiveResult {
+        ready()
+        val (life, rpc) = active(connectionId)
+        fun eligible(session: RemoteSession) = session.inActiveGroup(projectId) &&
+            session.id !in _runningSessions.value[connectionId].orEmpty()
+        val targets = rawSessions[connectionId].orEmpty().filter(::eligible)
+        val archivedAt = System.currentTimeMillis()
+        var attempted = 0
+        var succeeded = 0
+        for (target in targets) {
+            // A session may have moved or started running while an earlier write was in flight.
+            val latest = synchronized(lock) {
+                if (!current(life, rpc)) throw Disconnected()
+                rawSessions[connectionId]?.find { it.id == target.id && eligible(it) }
+            } ?: continue
+            attempted++
+            try {
+                applyMeta(life, rpc, latest.id, buildJsonObject {
+                    put("id", latest.id)
+                    put("archivedAt", archivedAt)
+                    if (latest.updatedAt > 0) put("updatedAt", latest.updatedAt)
+                })
+                succeeded++
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Independent writes: never retry a missing receipt. */ }
+        }
+        return ArchiveResult(attempted, succeeded)
+    }
     override suspend fun archiveSession(connectionId: String, sessionId: String) =
         setMeta(connectionId, sessionId, buildJsonObject { put("archivedAt", System.currentTimeMillis()) }, true)
     override suspend fun moveSession(connectionId: String, sessionId: String, projectId: String?) =
@@ -1856,7 +1884,7 @@ class DefaultRemoteDesktopRepository(
             when (val unread = item["unread"]) { JsonPrimitive(true) -> "unread"; is JsonPrimitive -> if (unread.isString) unread.content else "read"; else -> "read" },
             (item["updatedAt"] as? JsonPrimitive)?.longOrNull ?: 0,
             item.str("workLocation"), item.str("worktreePath"), item.str("environmentId"),
-            (item["createdAt"] as? JsonPrimitive)?.longOrNull ?: 0)
+            (item["createdAt"] as? JsonPrimitive)?.longOrNull ?: 0, item.str("botId"))
     }
     private fun parseEntry(item: JsonObject): RemoteEntry? = parseRemoteEntry(item)
     private fun JsonObject.str(key: String) = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content

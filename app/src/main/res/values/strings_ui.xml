@@ -398,4 +398,9 @@
     <string name="ui_worktree_title">"Continue in New Worktree"</string>
     <string name="ui_worktree_without_env_detail">"Create an isolated Git worktree only without running setup scripts"</string>
     <string name="ui_worktree_without_env_title">"Work without environment"</string>
+    <string name="archive_completed">Archive All Completed Chats</string>
+    <string name="archive_completed_none">No chats to archive in this project</string>
+    <string name="archive_completed_none_unassigned">No uncategorized chats to archive</string>
+    <string name="archive_completed_success">Archived %1$d chat(s)</string>
+    <string name="archive_completed_partial">Archiving confirmed for %1$d of %2$d chats</string>
 </resources>
