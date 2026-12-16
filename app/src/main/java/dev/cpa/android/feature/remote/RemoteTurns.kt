@@ -78,6 +78,10 @@ internal fun remoteTurns(entries: List<RemoteEntry>, running: Boolean): List<Rem
         else -> { flush(); turns += RemoteTurn.Entry(entry) }
     }
     flush()
+    return finishRemoteTurns(turns, running, start)
+}
+
+internal fun finishRemoteTurns(turns: MutableList<RemoteTurn>, running: Boolean, start: Double?): List<RemoteTurn> {
     if (!running) return turns
     for (index in turns.indices.reversed()) {
         val turn = turns[index]

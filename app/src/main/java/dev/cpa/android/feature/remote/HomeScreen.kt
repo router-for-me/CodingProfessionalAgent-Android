@@ -106,6 +106,14 @@ fun RemoteHomeRoute(vm: RemoteHomeViewModel, onThread: (String, String) -> Unit,
     LaunchedEffect(selected) { vm.homeComposer.selectConnection(selected) }
     val visible = enabled.filter { selected == null || it.id == selected }
     val showsDevice = selected == null && visible.size > 1
+    val capabilities by vm.capabilities.collectAsStateWithLifecycle()
+    val botDesktops = visible.mapNotNull { connection ->
+        val caps = capabilities[connection.id] ?: return@mapNotNull null
+        if (!caps.showsBots || connection.phase != ConnectionPhase.Connected) return@mapNotNull null
+        BotDesktop(connection.id, connection.displayName(), caps, true)
+    }
+    var creatingBot by rememberSaveable { mutableStateOf(false) }
+    var editingBot by remember { mutableStateOf<HomeBot?>(null) }
     var sheet by remember { mutableStateOf<HomeSheet?>(null) }
     var expandedGroups by rememberSaveable { mutableStateOf(listOf<String>()) }
     var rename by remember { mutableStateOf<Triple<String, String, String>?>(null) }
@@ -146,6 +154,20 @@ fun RemoteHomeRoute(vm: RemoteHomeViewModel, onThread: (String, String) -> Unit,
                             stringResource(R.string.ui_home_empty_all_disconnected_message), Modifier.padding(top = 120.dp),
                             stringResource(R.string.ui_home_empty_all_disconnected_action)) { sheet = HomeSheet.Settings }
                     } else {
+                        if (botDesktops.isNotEmpty()) {
+                            val bots = botDesktops.flatMap { desktop ->
+                                desktop.capabilities.bots.orEmpty().map { bot ->
+                                    val session = sessions[desktop.id]?.find { it.id == bot.sessionId }
+                                    HomeBot(desktop.id, bot, bot.createdAt, bot.pausedByFailure,
+                                        desktop.name.takeIf { showsDevice }, session?.unread ?: "read")
+                                }
+                            }
+                            botSection(bots, BotsCollapseKey in collapsedGroups, { vm.toggleGroup(BotsCollapseKey) },
+                                onCreate = { creatingBot = true },
+                                onOpen = { onThread(it.connectionId, it.bot.sessionId) },
+                                onTogglePause = { vm.toggleBot(it.connectionId, it.bot) },
+                                onEdit = { editingBot = it }, onDelete = { vm.deleteBot(it.connectionId, it.bot.id) })
+                        }
                         val pinned = homePinnedSessions(connections, sessions, selected)
                         if (pinned.isNotEmpty()) {
                             item(key = "pinned-title") { SectionTitle(stringResource(R.string.ui_home_pinned_section)) }
@@ -296,7 +318,18 @@ fun RemoteHomeRoute(vm: RemoteHomeViewModel, onThread: (String, String) -> Unit,
             DialogAction(stringResource(R.string.ui_project_remove), destructive = true) { removal = null; vm.removeProject(connection, project.id) }),
             onDismiss = { removal = null })
     }
-    operation.error?.let { error ->
+    if (creatingBot || editingBot != null) {
+        val target = editingBot
+        fun closeForm() { creatingBot = false; editingBot = null; vm.dismissError() }
+        val desktops = if (target == null) botDesktops else visible.filter { it.id == target.connectionId }.map {
+            val caps = capabilities[it.id] ?: RemoteCapabilities()
+            BotDesktop(it.id, it.displayName(), caps, it.phase == ConnectionPhase.Connected && caps.bots?.any { b -> b.id == target.bot.id } == true)
+        }
+        BotFormSheet(desktops, target?.connectionId ?: selected, target?.bot, operation.pending,
+            operation.error?.let { stringResource(it) }, ::closeForm, vm::dismissError) { connection, input, patch ->
+            vm.saveBot(connection, target?.bot?.id, input, patch, ::closeForm)
+        }
+    } else operation.error?.let { error ->
         if (connectionEditor == null) CpaAlert(stringResource(R.string.ui_common_action_failed), stringResource(error),
             listOf(DialogAction(stringResource(R.string.ui_common_ok), cancel = true) { vm.dismissError() }), onDismiss = vm::dismissError)
     }

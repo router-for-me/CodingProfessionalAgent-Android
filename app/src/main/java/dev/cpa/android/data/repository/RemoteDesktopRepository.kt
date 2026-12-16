@@ -40,7 +40,7 @@ data class RemoteNewSessionOptions(val projectId: String? = null, val branch: St
 data class RemoteSentImage(val data: String, val mimeType: String)
 data class RemoteEntry(val id: String, val kind: String, val text: String, val toolName: String? = null, val images: List<RemoteSentImage> = emptyList(), val skillReferences: List<SkillReference> = emptyList(), val pendingStatus: String? = null, val details: RemoteEntryDetails = RemoteEntryDetails(), val hasSkillReferences: Boolean = true)
 data class RemoteSearchResult(val connectionId: String, val sessionId: String, val title: String,
-    val updatedAt: Long, val titleMatch: Boolean = true, val snippet: String? = null)
+    val updatedAt: Long, val titleMatch: Boolean = true, val snippet: String? = null, val isBot: Boolean = false)
 data class RemoteThread(
     val connectionId: String, val sessionId: String, val entries: List<RemoteEntry> = emptyList(),
     val running: Boolean = false, val loading: Boolean = false, val error: RemoteProblem? = null,
@@ -101,6 +101,9 @@ interface RemoteDesktopRepository {
     suspend fun setSessionRuntime(connectionId: String, sessionId: String, modelId: String? = null, reasoningEffort: String? = null, speed: String? = null): Unit = throw UnsupportedOperationException()
     suspend fun renameSession(connectionId: String, sessionId: String, title: String): Unit = throw UnsupportedOperationException()
     suspend fun setSessionPinned(connectionId: String, sessionId: String, pinned: Boolean): Unit = throw UnsupportedOperationException()
+    suspend fun saveBot(connectionId: String, id: String?, input: BotInput, patchReasoning: Boolean): RemoteBot = throw UnsupportedOperationException()
+    suspend fun setBotPaused(connectionId: String, id: String, paused: Boolean): Unit = throw UnsupportedOperationException()
+    suspend fun deleteBot(connectionId: String, id: String): Unit = throw UnsupportedOperationException()
     suspend fun archiveCompleted(connectionId: String, projectId: String?): ArchiveResult = throw UnsupportedOperationException()
     suspend fun archiveSession(connectionId: String, sessionId: String): Unit = throw UnsupportedOperationException()
     suspend fun moveSession(connectionId: String, sessionId: String, projectId: String?): Unit = throw UnsupportedOperationException()

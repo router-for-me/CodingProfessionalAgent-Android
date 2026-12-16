@@ -39,6 +39,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.cpa.android.R
@@ -52,9 +54,11 @@ private enum class PanelTab { Changes, Files }
 /** Conversation screen: folded turns, expanded composer, model/reasoning controls and session panels. */
 @Composable
 fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}, onNewThread: (String?) -> Unit = {},
-    onSubAgent: (RemoteSubAgent) -> Unit = {}, icons: Map<String, String> = emptyMap(), onBack: () -> Unit) {
+    onSubAgent: (RemoteSubAgent) -> Unit = {}, icons: Map<String, String> = emptyMap(),
+    onBack: () -> Unit) {
     val c = Cpa.colors
     val thread by vm.thread.collectAsStateWithLifecycle()
+    var editingBot by rememberSaveable { mutableStateOf(false) }
     val rawComposer by vm.composer.collectAsStateWithLifecycle()
     val skillsState by vm.skills.state.collectAsStateWithLifecycle()
     val editing by vm.editor.state.collectAsStateWithLifecycle()
@@ -78,8 +82,15 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
     val connected = connection?.phase == ConnectionPhase.Connected
     val caps = capsByConnection[vm.connectionId] ?: RemoteCapabilities()
     val session = sessions[vm.connectionId].orEmpty().find { it.id == vm.sessionId }
+    val bot = caps.botFor(vm.sessionId, session?.botId)
+    var wasBot by rememberSaveable(vm.sessionId) { mutableStateOf(false) }
+    val isBot = wasBot || bot != null || session?.isBotSession == true
+    LaunchedEffect(isBot) { if (isBot) wasBot = true }
+    val deletedBot = isBot && (thread.error == RemoteProblem.SessionDeleted || (caps.bots != null && bot == null && session == null))
+    val botBusy = composer.pending || thread.loading || !connected || composer.unknown || thread.outcomeUnknown
+    val silent = isBot && isSilentInternalTurn(thread.entries, thread.running)
     val project = projects[vm.connectionId].orEmpty().find { it.id == session?.projectId }
-    val currentModelId = session?.modelId?.takeIf(String::isNotEmpty) ?: caps.availableModels.find { it.id == caps.defaults.modelId }?.id
+    val currentModelId = bot?.modelId?.takeIf(String::isNotEmpty) ?: session?.modelId?.takeIf(String::isNotEmpty) ?: caps.availableModels.find { it.id == caps.defaults.modelId }?.id
         ?: caps.availableModels.firstOrNull()?.id
     val currentModel = caps.models.find { it.id == currentModelId }
     val choices = caps.reasoningChoices(currentModelId)
@@ -118,8 +129,8 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
         if (ask.snapshotFresh && askIdentity != presentedAsk) { presentedAsk = askIdentity; askOpen = askIdentity != null }
     }
     LifecycleStartEffect(vm) { vm.beginViewing(); onStopOrDispose { vm.endViewing() } }
-    LifecycleStartEffect(vm.ask, connected) {
-        if (connected) vm.ask.start()
+    LifecycleStartEffect(vm.ask, connected, isBot) {
+        if (connected && !isBot) vm.ask.start()
         onStopOrDispose { vm.ask.close() }
     }
     fun applyPicked() {
@@ -141,10 +152,18 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
         val changed = sheetModel != currentModelId || reasoning != shownReasoning || sheetSpeed != currentSpeed
         if (changed) { vm.runtime(sheetModel, reasoning, sheetSpeed) { notice.show(modelUpdated) } }
     }
-    val title = session?.title?.ifBlank { null } ?: stringResource(if (thread.loading && session == null) R.string.ui_thread_chat_title else R.string.ui_home_new_chat)
-    val subtitle = listOfNotNull(connection?.displayName(), project?.name).joinToString(" • ")
+    val title = bot?.name?.takeIf(String::isNotEmpty) ?: session?.title?.ifBlank { null } ?: stringResource(if (thread.loading && session == null) R.string.ui_thread_chat_title else R.string.ui_home_new_chat)
+    val subtitleDetail = if (isBot) {
+        val model = (currentModel?.label ?: currentModelId)?.takeIf(String::isNotEmpty)
+        val effort = bot?.reasoning ?: session?.reasoningEffort
+        if (model != null && !effort.isNullOrEmpty()) {
+            val label = reasoningLabel(effort, choices.find { it.id == effort }?.label ?: effort)
+            "$model · $label"
+        } else model
+    } else project?.name
+    val subtitle = listOfNotNull(connection?.displayName(), subtitleDetail).joinToString(" • ")
     val placeholder = when {
-        connected -> stringResource(R.string.ui_thread_work_on_desktop, connection?.displayName().orEmpty())
+        connected -> stringResource(R.string.ui_thread_work_on_desktop, connection.displayName())
         connection?.phase == ConnectionPhase.Connecting -> stringResource(R.string.ui_home_client_connecting, connection.displayName())
         else -> stringResource(R.string.ui_error_desktop_not_connected)
     }
@@ -157,7 +176,13 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
                     Text(title, Modifier.semantics { heading() }.testTag("thread-title"), style = cpaText(17, FontWeight.SemiBold), color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (subtitle.isNotEmpty()) Text(subtitle, style = cpaText(13), color = c.secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Box {
+                if (isBot) {
+                    val lifecycle = LocalLifecycleOwner.current.lifecycle
+                    if (!deletedBot) BotThreadMenu(bot, title, botBusy, { editingBot = true },
+                        onToggle = { if (bot != null) vm.toggleBotPaused(bot) },
+                        onCopy = { clipboard.setText(AnnotatedString(vm.sessionId)); notice.show(copied) },
+                        onDelete = { if (bot != null) vm.deleteBot(bot) { if (lifecycle.currentState == Lifecycle.State.RESUMED) onBack() } })
+                } else Box {
                     GlassButtonPair({ BarIcon(CpaIcons.Compose, stringResource(R.string.ui_x_new_chat), { onNewThread(session?.projectId) }, modifier = Modifier.testTag("thread-new")) },
                         { BarIcon(CpaIcons.Ellipsis, stringResource(R.string.ui_x_more), { menu = true }, modifier = Modifier.testTag("thread-more")) })
                     CpaMenu(menu, { menu = false }, offset = DpOffset(0.dp, 6.dp)) {
@@ -180,15 +205,18 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
                     }
                 }
             }
+            bot?.takeIf { it.isPaused && !deletedBot }?.let {
+                BotPausedBanner(it, !botBusy) { vm.toggleBotPaused(it) }
+            }
             Box(Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }) {
-                key(thread.connectionId, thread.sessionId, thread.entries.isEmpty()) {
+                key(thread.connectionId, thread.sessionId, isBot, thread.entries.isEmpty()) {
                     RemoteTimeline(thread.entries, thread.loading, Modifier.fillMaxSize(),
                         onEditMessage = if (commandEnabled && !thread.editAwaitingStart) vm.editor::open else null, wrapCode = wrapCode,
-                        running = thread.running, isBuildingSystemPrompt = thread.isBuildingSystemPrompt,
+                        running = thread.running, isBot = isBot, isBuildingSystemPrompt = thread.isBuildingSystemPrompt && !silent,
                         runningTools = thread.runningTools, subAgents = thread.subAgents, onSubAgent = onSubAgent,
                         onForkMessage = if (connected && !thread.loading && !thread.outcomeUnknown && !thread.editAwaitingStart && !composer.pending && !composer.unknown) ({ vm.fork(it.id) }) else null,
                         skillTrigger = caps.defaults.skillTrigger, knownSkills = skillsState.catalog.enabled(caps.defaults),
-                        startsFollowing = thread.running, isPaused = editing.open, followRequests = completedEdits,
+                        startsFollowing = isBot || thread.running, isPaused = editing.open, followRequests = completedEdits,
                         editingEntryId = editing.entryId.takeIf { editing.open }, inlineEditor = { UserMessageEditor(vm.editor, thread, caps.defaults, connected) },
                         footer = { thread.error?.takeIf { thread.entries.isNotEmpty() && !thread.running }?.let { problem ->
                             Row(verticalAlignment = Alignment.Top) {
@@ -201,7 +229,7 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
             }
             // Bottom accessory stack: Ask banner, context usage, unconfirmed-send recovery, then the composer.
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (ask.request != null && !askOpen) Row(Modifier.fillMaxWidth().height(44.dp).glass(CircleShape, 6.dp).pressable { askOpen = true }
+                if (!isBot && ask.request != null && !askOpen) Row(Modifier.fillMaxWidth().height(44.dp).glass(CircleShape, 6.dp).pressable { askOpen = true }
                     .padding(horizontal = 16.dp).testTag("ask-banner"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CpaIcon(CpaIcons.QuestionBubble, null, size = 18.dp, tint = c.accent)
                     Text(stringResource(R.string.ui_ask_banner), Modifier.weight(1f), style = cpaText(15, FontWeight.Medium), color = c.accent)
@@ -219,10 +247,10 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
                     PillButton(stringResource(R.string.ui_x_verify), connected && !composer.pending && !thread.loading, vm::acknowledgeUnknown,
                         modifier = Modifier.testTag("send-acknowledge"))
                 }
-                if (!editing.open) {
+                if (!editing.open && !deletedBot) {
                     if (editing.entryId != null) PillButton(stringResource(R.string.ui_x_restore_edit), true, vm.editor::resume, modifier = Modifier.testTag("restore-edit"))
                     val hasContent = composer.draft.isNotBlank() || attachments.items.isNotEmpty()
-                    ExpandedComposer(field = { menuState ->
+                    val field: @Composable (ComposerMenuState) -> Unit = { menuState ->
                         RemoteSkillComposer(vm.skills, composer.draft, vm::edit, caps.defaults, !composer.pending, placeholder,
                             if (!commandEnabled) emptyList() else composerCommands(
                                 fast = if (currentModel?.supportsFast == true) ({
@@ -230,34 +258,37 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
                                     vm.runtime(null, null, next); notice.show(if (next == "fast") fastOnNotice else fastOffNotice)
                                 }) else null,
                                 compact = if (thread.entries.isNotEmpty()) ({ vm.runAction(RemoteRunAction.Compact); notice.show(compactNotice) }) else null,
-                                model = ::openModelSheet, fastOn = currentSpeed == "fast", currentModel = currentModel?.label),
+                                model = ::openModelSheet, fastOn = currentSpeed == "fast", currentModel = currentModel?.label).filter { !isBot || it.id == "compact" },
                             maxLines = 6, menuState = menuState, focusRequester = focus, modifier = Modifier.testTag("thread-composer"))
-                    }, attachments = if (attachments.items.isNotEmpty() || attachments.processing > 0) ({ ComposerAttachmentStrip(vm.attachments, !composer.pending && !composer.unknown) }) else null,
-                        hasContent = hasContent,
-                        canSend = connected && attachments.processing == 0 && !composer.pending && !composer.unknown && !thread.outcomeUnknown && !thread.loading && !thread.editAwaitingStart,
+                    }
+                    val strip: (@Composable () -> Unit)? = if (attachments.items.isNotEmpty() || attachments.processing > 0) ({ ComposerAttachmentStrip(vm.attachments, !composer.pending && !composer.unknown) }) else null
+                    val canSend = connected && attachments.processing == 0 && !composer.pending && !composer.unknown && !thread.outcomeUnknown && !thread.loading && !thread.editAwaitingStart
+                    val submit: () -> Unit = { vm.sendWithAcceptance { if (collapseKeyboard) { focusManager.clearFocus(); keyboard?.hide() } } }
+                    if (isBot) BotThreadComposer(field, strip, hasContent, canSend, rawComposer.pending, { attachMenu = true }, pickers.enabled, submit)
+                    else ExpandedComposer(field = field, attachments = strip, hasContent = hasContent, canSend = canSend,
                         running = thread.running, canResume = connected && thread.canResume() && !composer.pending, sending = rawComposer.pending,
                         modelName = modelTitle, reasoningProgress = reasoningProgress(choices, shownReasoning),
                         onReasoning = { if (choices.isEmpty()) { if (!thread.running) { focusManager.clearFocus(); openModelSheet() } } else { focusManager.clearFocus(); reasoningOpen = true } },
                         onAttach = { attachMenu = true }, attachEnabled = pickers.enabled,
-                        onSubmit = { vm.sendWithAcceptance { if (collapseKeyboard) { focusManager.clearFocus(); keyboard?.hide() } } },
+                        onSubmit = submit,
                         onStop = vm::stop, onResume = { vm.runAction(RemoteRunAction.Resume) }, modifier = Modifier.testTag("thread-composer-card"))
                 }
             }
         }
         AttachmentMenuOverlay(attachMenu, pickers) { attachMenu = false }
-        if (reasoningOpen) ReasoningOverlay(modelTitle, choices.find { it.id == shownReasoning }?.let { reasoningLabel(it.id, it.label) }.orEmpty(), choices, shownReasoning,
+        if (!isBot && reasoningOpen) ReasoningOverlay(modelTitle, choices.find { it.id == shownReasoning }?.let { reasoningLabel(it.id, it.label) }.orEmpty(), choices, shownReasoning,
             onSelect = { pickedReasoning = it }, canChangeModel = !thread.running,
             onOpenSettings = { reasoningOpen = false; openModelSheet(); pickedReasoning = null }, onDismiss = { reasoningOpen = false; applyPicked() })
         TransientNotice(notice, Modifier.align(Alignment.TopCenter).statusBarsPadding())
     }
-    if (modelSheet) AdvancedSettingsSheet(caps.availableModels, sheetModel, { id ->
+    if (!isBot && modelSheet) AdvancedSettingsSheet(caps.availableModels, sheetModel, { id ->
         sheetModel = id
         val levels = caps.reasoningChoices(id)
         if (levels.none { it.id == sheetReasoning }) sheetReasoning = caps.preferredReasoning(id)
         if (sheetSpeed == "fast" && caps.models.none { it.id == id && it.supportsFast }) sheetSpeed = "standard"
     }, caps.reasoningChoices(sheetModel), sheetReasoning, { sheetReasoning = it }, supportsFast = caps.models.any { it.id == sheetModel && it.supportsFast },
         speed = sheetSpeed, onSpeed = { sheetSpeed = it }, runActive = sheetLocked, onDismiss = ::closeModelSheet)
-    if (askOpen) AskSheet(vm.ask, thread.outcomeUnknown) { askOpen = false }
+    if (askOpen && !isBot) AskSheet(vm.ask, thread.outcomeUnknown) { askOpen = false }
     panel?.let { tab -> SessionPanelSheet(vm, connected, tab == PanelTab.Files) { panel = null } }
     renaming?.let { initial ->
         var text by remember { mutableStateOf(initial) }
@@ -268,7 +299,13 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
             DialogAction(stringResource(R.string.ui_common_save), enabled = text.isNotBlank()) { renaming = null; if (text.trim() != initial) vm.rename(text.trim()) }),
             onDismiss = { renaming = null }) { AlertTextField(text, { text = it }, stringResource(R.string.ui_common_title), focusRequester = requester) }
     }
-    rawComposer.error?.let { error ->
+    if (editingBot && bot != null && !deletedBot) {
+        val desktop = BotDesktop(vm.connectionId, connection?.displayName().orEmpty(), caps, connected)
+        BotFormSheet(listOf(desktop), vm.connectionId, bot, rawComposer.pending,
+            rawComposer.error?.let { stringResource(it) }, { editingBot = false; vm.clearError() }, vm::clearError) { _, input, patch ->
+            vm.updateBot(bot, input, patch) { editingBot = false }
+        }
+    } else rawComposer.error?.let { error ->
         CpaAlert(stringResource(R.string.ui_common_action_failed), stringResource(error), listOf(DialogAction(stringResource(R.string.ui_common_ok), cancel = true) { vm.clearError() }),
             onDismiss = vm::clearError)
     }

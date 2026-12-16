@@ -21,6 +21,8 @@ class RemoteCapabilitiesRepositoryTest {
         var reject = false
         var sessions = """[{"id":"s","title":"Session","modelId":"m","reasoningEffort":"medium","speed":"standard","updatedAt":123}]"""
         var runs = "[]"
+        var bots: String? = null
+        var botReply = "true"
         var projects = "[]"
         var snapshot = """{"entries":[]}"""
         var hold = false
@@ -38,6 +40,8 @@ class RemoteCapabilitiesRepositoryTest {
                     val method = call["method"]!!.jsonPrimitive.content
                     val result = when (method) {
                         "session:search" -> """[{"sessionId":"s","title":"Found","matchType":"content","snippet":"text","updatedAt":12}]"""
+                        "bot:list" -> bots ?: "null"
+                        "bot:create", "bot:update", "bot:pause", "bot:resume" -> botReply
                         "session:getActiveRuns" -> runs
                         "session:listSessions" -> sessions
                         "session:get" -> snapshot
@@ -49,7 +53,7 @@ class RemoteCapabilitiesRepositoryTest {
                         }
                         else -> "true"
                     }
-                    if (!hold) listener.onText(if (reject) """{"type":"rpc_error","id":${call["id"]},"error":"denied"}"""
+                    if (!hold) listener.onText(if (reject || (method == "bot:list" && bots == null)) """{"type":"rpc_error","id":${call["id"]},"error":"denied"}"""
                         else """{"type":"rpc_result","id":${call["id"]},"result":$result}""")
                     return true
                 }
@@ -60,6 +64,69 @@ class RemoteCapabilitiesRepositoryTest {
         }.toString())
         fun lastArgs() = calls.last()["args"]!!.jsonArray
     }
+    @Test fun botLifecyclePreservesReasoningPatchAndClearsStaleSupportOnRejection() = runTest {
+        val active = """{"id":"b","sessionId":"s","modelId":"m","name":"Watcher"}"""
+        val wire = Wire().apply { bots = "[]"; botReply = active }
+        val repo = DefaultRemoteDesktopRepository(Vault(), backgroundScope) { wire }
+        runCurrent(); repo.onForeground(); runCurrent()
+        fun caps() = repo.capabilities.value.getValue("c")
+        assertTrue(caps().showsBots)
+        val input = BotInput("Watcher", "m", null, "  keep line breaks\n")
+        assertEquals("s", repo.saveBot("c", null, input, true).sessionId)
+        assertFalse("reasoningEffort" in wire.lastArgs().single().jsonObject)
+        repo.saveBot("c", "b", input, false)
+        assertFalse("reasoningEffort" in wire.lastArgs()[1].jsonObject)
+        repo.saveBot("c", "b", input, true)
+        assertEquals(JsonNull, wire.lastArgs()[1].jsonObject["reasoningEffort"])
+        wire.botReply = """{"id":"b","sessionId":"s","status":"paused","pauseReason":"consecutive_failures"}"""
+        repo.setBotPaused("c", "b", true)
+        assertTrue(caps().botFor("s")!!.pausedByFailure)
+        wire.botReply = active
+        repo.setBotPaused("c", "b", false)
+        assertFalse(caps().botFor("s")!!.isPaused)
+        wire.event("bot:settings-updated", """{"bot":{"enabled":false}}"""); runCurrent()
+        assertFalse(caps().showsBots)
+        wire.event("bot:settings-updated", """{"enabled":true}"""); runCurrent()
+        assertTrue(caps().showsBots)
+        repo.deleteBot("c", "b")
+        assertTrue(caps().bots!!.isEmpty())
+        wire.event("bot:updated", """{"bot":$active}"""); runCurrent()
+        assertNotNull(caps().botFor("s"))
+        wire.bots = null
+        repo.refresh("c")
+        assertNull(caps().bots)
+        assertFalse(caps().showsBots)
+    }
+
+    @Test fun botMessagesQueueWithoutProjectOrSpeedAndSilentRunsStayRead() = runTest {
+        val wire = Wire().apply {
+            bots = """[{"id":"b","sessionId":"s","modelId":"m","reasoningEffort":"high"}]"""
+            sessions = """[{"id":"s","botId":"b","projectId":"p","branch":"main"}]"""
+        }
+        val repo = DefaultRemoteDesktopRepository(Vault(), backgroundScope) { wire }
+        runCurrent(); repo.onForeground(); runCurrent()
+        wire.event("session:run-status", """{"sessionId":"s","runId":"r","status":"running"}"""); runCurrent()
+        repo.sendFollowUp("c", "s", "hello", emptyList(), emptyList())
+        val request = wire.lastArgs().single().jsonObject
+        assertEquals(JsonPrimitive("queue"), request["followUpMode"])
+        assertEquals(JsonPrimitive("high"), request["reasoningEffort"])
+        assertEquals(JsonNull, request["projectId"])
+        assertEquals(JsonNull, request["branch"])
+        assertFalse("speed" in request)
+        assertEquals("queue", repo.observeThread("c", "s").value.entries.single().pendingStatus)
+        fun reply(visibility: String) {
+            wire.event("session:stream-event", """{"sessionId":"s","runId":"r","event":{"type":"assistant-end",
+                "entry":{"id":"a","kind":"assistant","visibility":"$visibility","content":[{"type":"text","text":"done"}]}}}""")
+            runCurrent()
+        }
+        reply("internal")
+        wire.event("session:run-status", """{"sessionId":"s","runId":"r","status":"idle"}"""); runCurrent()
+        assertEquals("read", repo.sessions.value.getValue("c").single().unread)
+        reply("visible")
+        assertEquals("unread", repo.sessions.value.getValue("c").single().unread)
+        assertFalse(wire.calls.any { it["method"] == JsonPrimitive("session:setMeta") })
+    }
+
     @Test fun archiveCompletedIncludesPinnedButSkipsBotsRunningChildrenAndOtherGroups() = runTest {
         val wire = Wire().apply {
             runs = """[{"sessionId":"busy","runId":"r","status":"running"}]"""

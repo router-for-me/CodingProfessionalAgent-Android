@@ -61,3 +61,45 @@ internal class UnreadRun(val id: String, var baseline: Double, val explicitCompa
         }
     }
 }
+
+internal fun isBotEnhancementFailure(code: String?) = code == "system_prompt_enhancement_failed" ||
+    code == "system_prompt_enhancement_no_model"
+
+internal fun isBotVisibleTool(name: String) = name == "bot_notify_user" || name == "ask"
+
+internal fun botToolDisplayText(name: String, details: JsonElement?, arguments: JsonElement? = null): String? {
+    val keys = when (name) {
+        "bot_notify_user" -> listOf("message")
+        "ask" -> listOf("question", "prompt", "query", "text")
+        else -> return null
+    }
+    for (source in listOf(details, arguments)) {
+        if (source !is JsonObject) continue
+        for (key in keys) source.string(key)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    }
+    return null
+}
+
+/** A local Bot unread update, or null to preserve both the unread state and the read watermark. */
+internal fun botStreamUnread(event: JsonObject, currentUnread: String, viewed: Boolean): String? {
+    if (viewed) return null
+    val raw = event["entry"] as? JsonObject
+    when (event.string("type")) {
+        "assistant-end" -> {
+            if (raw == null || raw.string("visibility") == "internal") return null
+            val entry = parseRemoteEntry(raw) ?: return null
+            if (entry.kind != "assistant") return null
+            if (entry.details.status == "error" || !entry.details.errorMessage.isNullOrBlank()) return "error"
+            if (entry.details.content.none { it is RemoteContent.Text && it.text.isNotBlank() }) return null
+        }
+        "tool-end" -> {
+            val result = event["result"] as? JsonObject
+            if (listOf(event, result, raw).any { it?.get("isError") == JsonPrimitive(true) }) return null
+            val metadata = result?.get("displayMetadata") ?: raw?.get("displayMetadata") ?: result?.get("details")
+            if (botToolDisplayText(event.string("toolName").orEmpty(), metadata) == null) return null
+        }
+        "error" -> return if (isBotEnhancementFailure(event.string("preflightCode"))) "error" else null
+        else -> return null
+    }
+    return if (currentUnread == "error") null else "unread"
+}

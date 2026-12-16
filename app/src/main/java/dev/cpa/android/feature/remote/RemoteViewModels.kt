@@ -26,6 +26,14 @@ class RemoteHomeViewModel(private val saved: SavedStateHandle, private val remot
     val homeComposer = RemoteHomeComposer(saved, remote, viewModelScope, newThread)
     val projectEditor = RemoteProjectController(saved, remote, viewModelScope)
     val search = RemoteSearchController(remote, viewModelScope)
+    val capabilities = remote.capabilities
+    fun saveBot(connection: String, id: String?, input: BotInput, patchReasoning: Boolean, onSaved: () -> Unit) = perform(true) {
+        val bot = remote.saveBot(connection, id, input, patchReasoning)
+        onSaved()
+        if (id == null && bot.sessionId.isNotEmpty()) mutable.update { it.copy(opened = connection to bot.sessionId) }
+    }
+    fun toggleBot(connection: String, bot: RemoteBot) = perform(true) { remote.setBotPaused(connection, bot.id, !bot.isPaused) }
+    fun deleteBot(connection: String, id: String) = perform(true) { remote.deleteBot(connection, id) }
     val runningSessions = remote.runningSessions
     val connections = remote.connections
     val projects = remote.projects
@@ -271,7 +279,8 @@ class RemoteThreadViewModel(private val saved: SavedStateHandle, private val rem
         if (state.pending || state.unknown || thread.value.outcomeUnknown || thread.value.loading || (state.draft.isBlank() && attachments.state.value.items.isEmpty())) return
         if (connections.value.none { it.id == connectionId && it.phase == ConnectionPhase.Connected }) return
         val caps = capabilities.value[connectionId] ?: RemoteCapabilities()
-        val model = sessions.value[connectionId].orEmpty().find { it.id == sessionId }?.modelId ?: caps.preferredModel()?.id
+        val current = sessions.value[connectionId].orEmpty().find { it.id == sessionId }
+        val model = caps.botFor(sessionId, current?.botId)?.modelId ?: current?.modelId ?: caps.preferredModel()?.id
         try { attachments.requireImageSupport(caps, model) }
         catch (e: AttachmentValidationException) { mutable.update { it.copy(error = e.messageResource) }; return }
         if (!attachments.lock()) return
@@ -322,6 +331,15 @@ class RemoteThreadViewModel(private val saved: SavedStateHandle, private val rem
                 mutable.update { it.copy(pending = false) }
             }
         }
+    }
+    fun updateBot(bot: RemoteBot, input: BotInput, patchReasoning: Boolean, onSaved: () -> Unit) = manage {
+        remote.saveBot(connectionId, bot.id, input, patchReasoning)
+        onSaved()
+    }
+    fun toggleBotPaused(bot: RemoteBot) = manage { remote.setBotPaused(connectionId, bot.id, !bot.isPaused) }
+    fun deleteBot(bot: RemoteBot, onSuccess: () -> Unit) = manage {
+        remote.deleteBot(connectionId, bot.id)
+        onSuccess()
     }
     fun runtime(modelId: String?, reasoning: String?, speed: String?, onApplied: () -> Unit = {}) = manage {
         remote.setSessionRuntime(connectionId, sessionId, modelId, reasoning, speed)

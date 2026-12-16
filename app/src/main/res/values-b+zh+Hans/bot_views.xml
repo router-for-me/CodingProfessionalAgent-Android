@@ -1,0 +1,23 @@
+<resources>
+    <string name="bot_title">Bot</string>
+    <string name="bot_empty">创建你的第一个 Bot...</string>
+    <string name="bot_new">新建 Bot</string>
+    <string name="bot_pause">暂停</string>
+    <string name="bot_resume">恢复</string>
+    <string name="bot_paused">已暂停</string>
+    <string name="bot_failed">连续 3 次失败后已自动暂停</string>
+    <string name="bot_edit">编辑 Bot</string>
+    <string name="bot_delete">删除 Bot</string>
+    <string name="bot_delete_message">确定要删除 Bot「%1$s」及其全部会话历史与子代理记录吗？此操作无法撤销。</string>
+    <string name="bot_confirm_delete">确认删除</string>
+    <string name="bot_create">创建 Bot</string>
+    <string name="bot_save">保存修改</string>
+    <string name="bot_desktop">电脑</string>
+    <string name="bot_unavailable">Bot 服务当前不可用。</string>
+    <string name="bot_name">Bot 名称</string>
+    <string name="bot_name_placeholder">例如：服务巡检助手</string>
+    <string name="bot_model">使用模型</string>
+    <string name="bot_reasoning">推理强度</string>
+    <string name="bot_prompt">独立系统提示词</string>
+    <string name="bot_prompt_placeholder">描述该 Bot 的职责、巡检周期偏好与需要通知用户的条件...</string>
+</resources>

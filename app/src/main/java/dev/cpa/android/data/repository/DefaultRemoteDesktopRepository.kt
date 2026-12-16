@@ -112,6 +112,7 @@ class DefaultRemoteDesktopRepository(
         val runTimes = mutableMapOf<String, Double>()
         val retired = mutableMapOf<String, MutableSet<String>>()
         val runTouched = mutableSetOf<String>()
+        var botRevision = 0L
         var projectTouched = false
         var projectRevision = 0L
         val metaTouched = mutableSetOf<String>()
@@ -602,6 +603,17 @@ class DefaultRemoteDesktopRepository(
                 } else syncViewed(life, rpc, id)
             }
         }
+        val revision = synchronized(lock) { life.botRevision }
+        try {
+            val list = rpc.call("bot:list", timeoutMillis = 10_000)
+            synchronized(lock) {
+                if (current(life, rpc) && revision == life.botRevision && list is JsonArray) applyBotUpdate(life, list)
+            }
+        } catch (_: RemoteRpcFailure) {
+            synchronized(lock) { if (current(life, rpc) && revision == life.botRevision) replaceBots(life, null) }
+        } catch (_: TimeoutCancellationException) { currentCoroutineContext().ensureActive() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* A transport failure is not proof of a legacy desktop. */ }
         read("kvstore:get", listOf(JsonPrimitive("cachedModels"))) {
             if (it is JsonArray) _capabilities.value += (life.id to (_capabilities.value[life.id] ?: RemoteCapabilities()).copy(models = parseRemoteModels(it)))
         }
@@ -815,29 +827,32 @@ class DefaultRemoteDesktopRepository(
             check(edit != null || !thread(connectionId, sessionId).state.value.editAwaitingStart) { "Wait for the edited message to start" }
             val session = rawSessions[connectionId]?.find { it.id == sessionId }
             val caps = _capabilities.value[connectionId] ?: RemoteCapabilities()
-            val selected = modelId ?: session?.modelId ?: caps.preferredModel()?.id
+            val bot = caps.botFor(sessionId, session?.botId)
+            val botSession = bot != null || session?.isBotSession == true
+            val selected = if (botSession) bot?.modelId?.takeIf { it.isNotEmpty() } ?: session?.modelId
+                else modelId ?: session?.modelId ?: caps.preferredModel()?.id
             require(caps.models.isEmpty() || selected != null) { "No enabled model available" }
             if (modelId != null) validateRuntime(connectionId, sessionId, modelId, null, null)
             if (images.isNotEmpty()) require(caps.availableModels.any { it.id == selected && it.supportsImages }) { "Selected model does not support images" }
             val choices = caps.reasoningChoices(selected)
-            val reasoning = if (selected == null) null else session?.reasoningEffort
+            val reasoning = if (botSession) bot?.reasoning ?: session?.reasoningEffort else if (selected == null) null else session?.reasoningEffort
                 ?.takeIf { level -> choices.any { it.id == level } } ?: caps.preferredReasoning(selected) ?: "off"
             val speed = (session?.speed ?: caps.defaults.speed).takeIf {
                 it == "standard" || it == "fast" && caps.models.find { m -> m.id == selected }?.supportsFast == true
             } ?: "standard"
-            if (selected != null) validateCapabilities(caps, selected, reasoning, speed)
+            if (!botSession && selected != null) validateCapabilities(caps, selected, reasoning, speed)
             buildJsonObject {
             put("requestId", "${if (edit == null) "req" else "edit"}-${UUID.randomUUID()}"); put("sessionId", sessionId); put("text", text)
             put("userEntryId", edit?.entryId ?: UUID.randomUUID().toString());
             edit?.let { put("editMessageId", it.entryId) }; put("userEntryCreatedAt", System.currentTimeMillis())
-            put("projectId", rawSessions[connectionId]?.find { it.id == sessionId }?.projectId?.let(::JsonPrimitive) ?: JsonNull)
-            put("branch", rawSessions[connectionId]?.find { it.id == sessionId }?.branch?.let(::JsonPrimitive) ?: JsonNull)
+            put("projectId", session?.projectId?.takeUnless { botSession }?.let(::JsonPrimitive) ?: JsonNull)
+            put("branch", session?.branch?.takeUnless { botSession }?.let(::JsonPrimitive) ?: JsonNull)
             put("skillReferences", JsonArray(references.map { reference -> buildJsonObject {
                 put("start", reference.start); put("name", reference.name)
             } }))
             selected?.let { put("modelId", it) }
             reasoning?.let { put("reasoningEffort", it) }
-            put("speed", speed)
+            if (botSession) put("followUpMode", "queue") else put("speed", speed)
         } }
         require(images.sumOf { it.size } <= MAX_ATTACHMENT_BYTES) { "单次图片合计不能超过25 MiB" }
         val encoded = if (images.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
@@ -857,8 +872,9 @@ class DefaultRemoteDesktopRepository(
             if (edit != null || !store.state.value.running) null else RemoteEntry(
                 requireNotNull(request.str("userEntryId")), "user", text,
                 images = encoded.map { RemoteSentImage(requireNotNull(it.str("data")), requireNotNull(it.str("mimeType"))) },
-                skillReferences = references, pendingStatus = "pending",
-                details = RemoteEntryDetails(createdAt = request["userEntryCreatedAt"]?.jsonPrimitive?.doubleOrNull)
+                skillReferences = references, pendingStatus = request.str("followUpMode") ?: "pending",
+                details = RemoteEntryDetails(createdAt = request["userEntryCreatedAt"]?.jsonPrimitive?.doubleOrNull,
+                    visibility = request.str("followUpMode")?.let { "visible" })
             ).also {
                 store.state.value = store.state.value.copy(entries = store.state.value.entries + it)
                 store.overlay?.set(it.id, it)
@@ -1166,6 +1182,7 @@ class DefaultRemoteDesktopRepository(
             val store = thread(connectionId, sessionId)
             check(!store.state.value.running && !store.state.value.loading) { "Session is busy" }
             if (action == RemoteRunAction.Resume) {
+                check(!isBot(connectionId, sessionId)) { "Bots cannot resume interrupted turns" }
                 check(rawSessions[connectionId].orEmpty().any { it.id == sessionId }) { "Top-level session required" }
                 check(store.state.value.canResume()) { "Session is not resumable" }
             }
@@ -1334,10 +1351,81 @@ class DefaultRemoteDesktopRepository(
     }
     override suspend fun setSessionPinned(connectionId: String, sessionId: String, pinned: Boolean) =
         setMeta(connectionId, sessionId, buildJsonObject { put("pinned", pinned) })
+    private fun isBot(connection: String, session: String) =
+        rawSessions[connection]?.any { it.id == session && it.isBotSession } == true ||
+            _capabilities.value[connection]?.botFor(session) != null
+
+    // Called under lock. Bot streams use visible content, not run completion, for unread state.
+    private fun replaceBots(life: Lifetime, bots: List<RemoteBot>?) {
+        life.botRevision++
+        val caps = _capabilities.value[life.id] ?: RemoteCapabilities()
+        _capabilities.value += life.id to caps.copy(bots = bots?.sortedBots())
+        for (bot in bots.orEmpty()) {
+            val store = threads[life.id to bot.sessionId] ?: continue
+            store.unreadRun = null
+            store.unreadJob?.cancel()
+            store.unreadJob = null
+        }
+    }
+
+    private fun applyBotUpdate(life: Lifetime, value: JsonElement) {
+        val previous = _capabilities.value[life.id]?.bots.orEmpty()
+        when (value) {
+            is JsonArray -> replaceBots(life, value.mapNotNull(::parseBot))
+            is JsonObject -> if (value.str("action") == "deleted") {
+                val id = value.str("botId") ?: return
+                replaceBots(life, previous.filterNot { it.id == id })
+            } else parseBot(value["bot"])?.let { replaceBots(life, listOf(it) + previous) }
+            else -> Unit
+        }
+    }
+
+    private suspend fun changeBot(connectionId: String, id: String?, method: String, input: JsonObject? = null): RemoteBot? {
+        ready()
+        val (life, rpc) = active(connectionId)
+        val before = synchronized(lock) {
+            if (!current(life, rpc)) throw Disconnected()
+            val caps = _capabilities.value[connectionId]
+            check(caps?.bots != null && (id != null || caps.showsBots))
+            if (id == null) null else requireNotNull(caps.bots.find { it.id == id })
+        }
+        val result = try {
+            rpc.call(method, listOfNotNull(id?.let(::JsonPrimitive), input))
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            throw IllegalStateException("Remote result unknown")
+        }
+        return synchronized(lock) {
+            if (!current(life, rpc)) throw Disconnected()
+            val bots = _capabilities.value[connectionId]?.bots ?: throw Disconnected()
+            if (method == "bot:delete") {
+                replaceBots(life, bots.filterNot { it.id == id })
+                null
+            } else {
+                val updated = requireNotNull(parseBot(result))
+                require(id == null || id == updated.id)
+                // A concurrent event is newer than the snapshot used to start this write.
+                if (bots.find { it.id == updated.id } == before) replaceBots(life, listOf(updated) + bots)
+                updated
+            }
+        }
+    }
+
+    override suspend fun saveBot(connectionId: String, id: String?, input: BotInput, patchReasoning: Boolean) =
+        checkNotNull(changeBot(connectionId, id, if (id == null) "bot:create" else "bot:update", input.json(id != null, patchReasoning)))
+
+    override suspend fun setBotPaused(connectionId: String, id: String, paused: Boolean) {
+        changeBot(connectionId, id, if (paused) "bot:pause" else "bot:resume")
+    }
+
+    override suspend fun deleteBot(connectionId: String, id: String) {
+        changeBot(connectionId, id, "bot:delete")
+    }
+
     override suspend fun archiveCompleted(connectionId: String, projectId: String?): ArchiveResult {
         ready()
         val (life, rpc) = active(connectionId)
-        fun eligible(session: RemoteSession) = session.inActiveGroup(projectId) &&
+        fun eligible(session: RemoteSession) = session.inActiveGroup(projectId) && _capabilities.value[connectionId]?.botFor(session.id) == null &&
             session.id !in _runningSessions.value[connectionId].orEmpty()
         val targets = rawSessions[connectionId].orEmpty().filter(::eligible)
         val archivedAt = System.currentTimeMillis()
@@ -1596,12 +1684,23 @@ class DefaultRemoteDesktopRepository(
                 store.unreadJob?.cancel(); store.unreadJob = null; store.unreadRun = null
                 store.state.value = store.state.value.copy(entries = emptyList(), subAgents = emptyList(), runningTools = emptyMap(), running = false, isBuildingSystemPrompt = false, loading = false, error = RemoteProblem.SessionDeleted)
             }
-            "session:abort-run" -> {
+            "bot:updated" -> applyBotUpdate(life, event.payload)
+            "bot:settings-updated" -> {
+                val settings = data?.get("bot") as? JsonObject ?: data ?: return@synchronized
+                val enabled = (settings["enabled"] as? JsonPrimitive)?.booleanOrNull ?: return@synchronized
+                val caps = _capabilities.value[life.id] ?: RemoteCapabilities()
+                _capabilities.value += life.id to caps.copy(defaults = caps.defaults.copy(botEnabled = enabled))
+            }
+            "bot:abort-run", "session:abort-run" -> {
                 val id = data?.str("sessionId") ?: return@synchronized
                 val store = threads[life.id to id] ?: return@synchronized
                 if (!store.deleted) {
                     store.unreadRun?.aborted = true
                     store.state.value = store.state.value.copy(wasStopped = true)
+                    if (event.kind == "bot:abort-run") {
+                        store.state.value = store.state.value.copy(runningTools = emptyMap())
+                        scheduleReload(life, rpc, id, 400)
+                    }
                 }
             }
             "session:run-status" -> if (data != null) {
@@ -1636,9 +1735,22 @@ class DefaultRemoteDesktopRepository(
                     isBuildingSystemPrompt = active == run && store.state.value.isBuildingSystemPrompt)
                 if (store.deleted) return@synchronized
                 if (startsRun) setHomeRunning(life.id, id, true)
-                val unread = trackUnreadRun(life, id, run)
-                unread.consume(body)
-                if (unread.idle) verifyUnread(life, rpc, id)
+                val bot = isBot(life.id, id)
+                if (bot) {
+                    val items = rawSessions[life.id].orEmpty()
+                    val session = items.find { it.id == id }
+                    if (session != null) botStreamUnread(body, session.unread, viewers[life.id to id] != null)?.let { state ->
+                        store.readThrough = null
+                        store.readEcho = null
+                        store.viewedAt = null
+                        store.manualMark = null
+                        rawSessions += life.id to items.map { if (it.id == id) it.copy(unread = state) else it }
+                    }
+                } else {
+                    val unread = trackUnreadRun(life, id, run)
+                    unread.consume(body)
+                    if (unread.idle) verifyUnread(life, rpc, id)
+                }
                 val beforeTools = store.state.value
                 val afterTools = beforeTools.withToolEvent(body)
                 if (afterTools !== beforeTools) {
@@ -1689,7 +1801,10 @@ class DefaultRemoteDesktopRepository(
                     entries[entry.id] = entry; store.overlay?.set(entry.id, entry)
                     store.state.value = store.state.value.copy(entries = entries.values.toList())
                 }
-                if (body.str("type") == "error") store.state.value = store.state.value.copy(error = RemoteProblem.RunError)
+                if (body.str("type") == "error" && (!bot || isBotEnhancementFailure(body.str("preflightCode")) ||
+                    !isSilentInternalTurn(store.state.value.entries, running = true))) {
+                    store.state.value = store.state.value.copy(error = RemoteProblem.RunError)
+                }
             }
         }
     }
@@ -1711,7 +1826,7 @@ class DefaultRemoteDesktopRepository(
         store.state.value = store.state.value.copy(running = status != "idle", isBuildingSystemPrompt = status == "building-system-prompt",
             wasStopped = if (status != "idle" && previous != run) false else store.state.value.wasStopped, runningTools = if (status == "idle" || previous != run) emptyMap() else store.state.value.runningTools)
         setHomeRunning(life.id, id, status != "idle")
-        val unread = if (status != "idle") trackUnreadRun(life, id, run, timestamp) else store.unreadRun?.takeIf { it.id == run }
+        val unread = if (isBot(life.id, id)) null else if (status != "idle") trackUnreadRun(life, id, run, timestamp) else store.unreadRun?.takeIf { it.id == run }
         if (status != "idle") unread?.idle = false
         if (status == "error") unread?.error = true
         if (status == "idle" && unread != null && !unread.idle) {
@@ -1746,6 +1861,7 @@ class DefaultRemoteDesktopRepository(
     private fun verifyUnread(life: Lifetime, rpc: DesktopRpcClient, sessionId: String) {
         val store = thread(life.id, sessionId)
         val run = store.unreadRun ?: return
+        if (isBot(life.id, sessionId)) return
         if (!current(life, rpc) || store.deleted || !run.idle || run.settled || store.unreadJob != null || store.manualMark != null ||
             sessionId in life.viewReads || rawSessions[life.id].orEmpty().none { it.id == sessionId }) return
         // Child conversations are absent from the top-level session catalog; nested stream events are filtered earlier.

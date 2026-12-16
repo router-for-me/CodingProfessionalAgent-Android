@@ -83,7 +83,7 @@ internal fun SearchSheet(controller: RemoteSearchController, connections: List<C
                         val connection = connections.find { it.id == result.connectionId }
                         val session = sessions[result.connectionId].orEmpty().find { it.id == result.sessionId }
                         val project = projects[result.connectionId].orEmpty().find { it.id == session?.projectId }
-                        SearchRow(result, connection, project, session?.branch, showsDevice, state.query) { onOpen(result.connectionId, result.sessionId) }
+                        SearchRow(result, connection, if (result.isBot) stringResource(R.string.bot_title) else project?.name, session?.branch, showsDevice, state.query) { onOpen(result.connectionId, result.sessionId) }
                     }
                 }
                 if (state.fallbackConnections.isNotEmpty()) FormFooter(stringResource(R.string.search_local_fallback))
@@ -105,9 +105,9 @@ internal fun SearchSheet(controller: RemoteSearchController, connections: List<C
 }
 
 @Composable
-private fun SearchRow(result: RemoteSearchResult, connection: ConnectionSummary?, project: RemoteProject?, branch: String?, showsDevice: Boolean, query: String, onClick: () -> Unit) {
+private fun SearchRow(result: RemoteSearchResult, connection: ConnectionSummary?, project: String?, branch: String?, showsDevice: Boolean, query: String, onClick: () -> Unit) {
     val c = Cpa.colors
-    val detail = listOfNotNull(if (showsDevice) connection?.displayName() else null, project?.name).filter(String::isNotEmpty).joinToString(" · ")
+    val detail = listOfNotNull(if (showsDevice) connection?.displayName() else null, project).filter(String::isNotEmpty).joinToString(" · ")
     Column(Modifier.fillMaxWidth().pressable(pressedAlpha = .5f, onClick = onClick).padding(horizontal = 20.dp, vertical = 12.dp)
         .testTag(homeKey("search", result.connectionId, result.sessionId)), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

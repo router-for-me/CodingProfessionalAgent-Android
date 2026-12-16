@@ -1,0 +1,23 @@
+<resources>
+    <string name="bot_title">Bot</string>
+    <string name="bot_empty">Create your first Bot...</string>
+    <string name="bot_new">New Bot</string>
+    <string name="bot_pause">Pause</string>
+    <string name="bot_resume">Resume</string>
+    <string name="bot_paused">Paused</string>
+    <string name="bot_failed">Paused after 3 consecutive failures</string>
+    <string name="bot_edit">Edit Bot</string>
+    <string name="bot_delete">Delete Bot</string>
+    <string name="bot_delete_message">Delete Bot \"%1$s\" and all of its conversation history and subagents? This action cannot be undone.</string>
+    <string name="bot_confirm_delete">Delete</string>
+    <string name="bot_create">Create Bot</string>
+    <string name="bot_save">Save Changes</string>
+    <string name="bot_desktop">Desktop</string>
+    <string name="bot_unavailable">Bot service is currently unavailable.</string>
+    <string name="bot_name">Bot Name</string>
+    <string name="bot_name_placeholder">e.g. Service Health Watcher</string>
+    <string name="bot_model">Model</string>
+    <string name="bot_reasoning">Reasoning Effort</string>
+    <string name="bot_prompt">Independent System Prompt</string>
+    <string name="bot_prompt_placeholder">Describe this Bot\'s responsibilities, preferred check intervals, and notification criteria...</string>
+</resources>

@@ -16,6 +16,10 @@ class RemoteSearchController(private val remote: RemoteDesktopRepository, privat
     private var active = false
     init {
         scope.launch {
+            remote.capabilities.map { caps -> caps.mapValues { it.value.showsBots to it.value.bots?.map(RemoteBot::sessionId) } }
+                .distinctUntilChanged().drop(1).collect { if (active) search(state.value.query) }
+        }
+        scope.launch {
             var previousIds = remote.connections.value.filter { it.enabled }.map { it.id }.toSet()
             combine(remote.connections.map { cs -> cs.filter { it.enabled }.map { it.id }.toSet() }.distinctUntilChanged(), remote.sessions) { ids, _ -> ids }
                 .collect { ids ->
@@ -48,6 +52,12 @@ class RemoteSearchController(private val remote: RemoteDesktopRepository, privat
             if (token != generation) return@launch
             val currentIds = remote.connections.value.filter { it.enabled }.map { it.id }.toSet()
             val ordered = results.flatMap { it.first }.filter { it.connectionId in currentIds }
+                .mapNotNull { hit ->
+                    val caps = remote.capabilities.value[hit.connectionId]
+                    val session = remote.sessions.value[hit.connectionId]?.find { it.id == hit.sessionId }
+                    val bot = session?.isBotSession == true || caps?.botFor(hit.sessionId) != null
+                    if (bot && caps?.showsBots != true) null else hit.copy(isBot = bot)
+                }
                 .distinctBy { it.connectionId to it.sessionId }
                 .sortedWith(compareByDescending<RemoteSearchResult> { it.titleMatch }.thenByDescending { it.updatedAt }).take(30)
             mutable.value = RemoteSearchState(input, results = ordered,

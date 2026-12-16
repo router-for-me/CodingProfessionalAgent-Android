@@ -10,11 +10,15 @@ data class RemoteDefaults(val modelId: String? = null, val reasoningLevel: Strin
     val modelOrder: List<String> = emptyList(), val enabledReasoningLevels: Map<String, Set<String>> = emptyMap(),
     val enableAll: Boolean = true, val skillDefaultMode: String = "auto",
     val skillModes: Map<String, String> = emptyMap(), val skillTrigger: Char = '$', val contextWindows: Map<String, Double> = emptyMap(),
-    val pinnedSkills: Set<String> = emptySet()) {
+    val pinnedSkills: Set<String> = emptySet(), val botEnabled: Boolean = true) {
     fun isSkillPinned(name: String) = name.trim().lowercase() in pinnedSkills
     fun isSkillEnabled(name: String): Boolean = (skillModes[name]?.takeUnless { it == "default" } ?: skillDefaultMode) != "disabled"
 }
-data class RemoteCapabilities(val models: List<RemoteModel> = emptyList(), val defaults: RemoteDefaults = RemoteDefaults(), val defaultsLoaded: Boolean = false) {
+data class RemoteCapabilities(val models: List<RemoteModel> = emptyList(), val defaults: RemoteDefaults = RemoteDefaults(), val defaultsLoaded: Boolean = false,
+    // null = legacy or not yet negotiated; an empty list still supports creation.
+    val bots: List<RemoteBot>? = null) {
+    val showsBots get() = bots != null && defaults.botEnabled
+    fun botFor(sessionId: String, botId: String? = null) = bots?.find { it.sessionId == sessionId } ?: bots?.find { it.id == botId }
     val availableModels: List<RemoteModel> get() {
         val enabled = if (defaults.enableAll) models else models.filter { it.id !in defaults.disabledModels }
         return enabled.sortedBy { defaults.modelOrder.indexOf(it.id).takeIf { rank -> rank >= 0 } ?: Int.MAX_VALUE }
@@ -57,7 +61,8 @@ internal fun parseRemoteDefaults(value: JsonElement): RemoteDefaults {
         if ((modelSettings?.get("enableAll") as? JsonPrimitive)?.booleanOrNull == false) configs.orEmpty().mapNotNull { (id, config) ->
             ((config as? JsonObject)?.get("contextWindow")).positiveNumber()?.let { id to kotlin.math.floor(it) }
         }.toMap() else emptyMap(),
-        skills?.get("pinnedSkills").strings().map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet())
+        skills?.get("pinnedSkills").strings().map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet(),
+        (settings["bot"] as? JsonObject)?.get("enabled") != JsonPrimitive(false))
 }
 
 private fun JsonElement?.positiveNumber(): Double? = (this as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull?.takeIf { it.isFinite() && it > 0 }

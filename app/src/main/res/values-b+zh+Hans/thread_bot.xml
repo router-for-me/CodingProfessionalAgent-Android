@@ -1,0 +1,3 @@
+<resources>
+    <string name="thread_bot_paused_detail">连续 3 次三分钟保底失败后已自动暂停：%1$s</string>
+</resources>

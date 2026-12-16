@@ -12,7 +12,7 @@ sealed interface RemoteContent {
 data class RemoteEntryDetails(val content: List<RemoteContent> = emptyList(), val createdAt: Double? = null,
     val completedAt: Double? = null, val pausedMs: Double = 0.0, val status: String? = null, val stopReason: String? = null,
     val errorMessage: String? = null, val toolCallId: String? = null, val isError: Boolean = false, val interrupted: Boolean = false,
-    val usage: JsonObject? = null, val displayMetadata: JsonObject? = null)
+    val usage: JsonObject? = null, val displayMetadata: JsonObject? = null, val visibility: String? = null)
 data class RemoteRunningTool(val name: String? = null, val details: JsonObject? = null)
 internal fun String?.isToolResultKind() = this == "toolResult" || this == "tool_result"
 internal fun RemoteEntry.isConversationActivity() = kind == "user" || kind == "assistant" || kind.isToolResultKind()
@@ -43,7 +43,7 @@ internal fun parseRemoteEntry(item: JsonObject): RemoteEntry? {
         validSkillReferences(text, references), item.string("pendingStatus"),
         RemoteEntryDetails(content, number("createdAt"), number("completedAt"), number("pausedMs")?.coerceAtLeast(0.0) ?: 0.0,
             item.string("status"), item.string("stopReason"), item.string("errorMessage"), item.string("toolCallId"), flag("isError"), flag("interrupted"),
-            item["usage"] as? JsonObject, item["displayMetadata"] as? JsonObject), hasSkillReferences = item["skillReferences"] != null && item["skillReferences"] != JsonNull)
+            item["usage"] as? JsonObject, item["displayMetadata"] as? JsonObject, item.string("visibility")), hasSkillReferences = item["skillReferences"] != null && item["skillReferences"] != JsonNull)
 }
 
 /** Live tool state only; caller fences connection/run IDs before applying it. */

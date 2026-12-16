@@ -1,6 +1,8 @@
 package dev.cpa.android.feature.remote
 
+import android.animation.ValueAnimator
 import android.content.Intent
+import androidx.compose.animation.core.*
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -79,13 +82,11 @@ internal fun promptAnnotated(parts: List<PromptPart>): Pair<AnnotatedString, Map
 
 /** Sent prompt with its images above the text; a long press offers copy, edit and share. */
 @Composable
-internal fun UserBubble(entry: RemoteEntry, knownSkills: List<RemoteSkill>, trigger: Char, onEdit: (() -> Unit)?) {
+internal fun UserBubble(entry: RemoteEntry, knownSkills: List<RemoteSkill>, trigger: Char, onEdit: (() -> Unit)?, showsPendingStatus: Boolean = true) {
+    val pending = entry.pendingStatus.takeIf { showsPendingStatus }
     val c = Cpa.colors
     var menu by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
-    val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
-    val resources = LocalResources.current
     val parts = remember(entry, knownSkills) { entry.promptParts(knownSkills) }
     val plain = remember(parts, trigger) { parts.promptText(trigger) }
     val showMenu = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }
@@ -93,23 +94,17 @@ internal fun UserBubble(entry: RemoteEntry, knownSkills: List<RemoteSkill>, trig
         // iOS: Spacer(minLength: 60) keeps the bubble off the leading edge even for long text.
         Spacer(Modifier.width(60.dp))
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (entry.images.isNotEmpty()) RemoteSentImages(entry.images, pending = entry.pendingStatus != null)
+            if (entry.images.isNotEmpty()) RemoteSentImages(entry.images, pending = pending != null)
             if (entry.text.isNotEmpty() || entry.images.isEmpty()) Box {
                 val (text, inline) = promptAnnotated(parts)
                 Text(text, Modifier.background(c.userBubble, CpaTokens.BubbleShape)
                     .pressable(pressedAlpha = .85f, onLongClick = showMenu, onClick = {})
                     .testTag("bubble:${entry.id}").padding(horizontal = 15.dp, vertical = 11.dp), style = cpaText(17, lineHeight = 23.sp), color = c.userBubbleText, inlineContent = inline)
-                Box(Modifier.align(Alignment.BottomEnd).size(1.dp)) { CpaMenu(menu, { menu = false }, offset = DpOffset(0.dp, 6.dp)) {
-                    if (plain.isNotEmpty()) CpaMenuItem(stringResource(R.string.ui_entry_copy), CpaIcons.Copy) { menu = false; clipboard.setText(AnnotatedString(plain)) }
-                    if (onEdit != null) CpaMenuItem(stringResource(R.string.ui_common_edit), CpaIcons.Pencil) { menu = false; onEdit() }
-                    if (plain.isNotEmpty()) CpaMenuItem(stringResource(R.string.ui_entry_share_ellipsis), CpaIcons.Share) {
-                        menu = false
-                        runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"; putExtra(Intent.EXTRA_TEXT, plain) }, resources.getString(R.string.share_message))) }
-                    }
-                } }
+                Box(Modifier.align(Alignment.BottomEnd).size(1.dp)) {
+                    BubbleMenu(menu, plain, onEdit) { menu = false }
+                }
             }
-            entry.pendingStatus?.let { status ->
+            pending?.let { status ->
                 val label = when (status) {
                     "queue" -> R.string.ui_entry_queued
                     "steer" -> R.string.ui_entry_steering
@@ -386,5 +381,79 @@ internal fun SubAgentAvatar(icon: String?, color: String?, size: Int) {
     }
     Box(Modifier.size(size.dp).background(tint.copy(alpha = .13f), CircleShape), contentAlignment = Alignment.Center) {
         CpaIcon(glyph, null, size = maxOf(10, (size * .55f).toInt()).dp, tint = tint)
+    }
+}
+
+@Composable
+private fun BubbleMenu(open: Boolean, plain: String, onEdit: (() -> Unit)?, dismiss: () -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    CpaMenu(open, dismiss, offset = DpOffset(0.dp, 6.dp)) {
+        if (plain.isNotEmpty()) CpaMenuItem(stringResource(R.string.ui_entry_copy), CpaIcons.Copy) {
+            dismiss(); clipboard.setText(AnnotatedString(plain))
+        }
+        if (onEdit != null) CpaMenuItem(stringResource(R.string.ui_common_edit), CpaIcons.Pencil) { dismiss(); onEdit() }
+        if (plain.isNotEmpty()) CpaMenuItem(stringResource(R.string.ui_entry_share_ellipsis), CpaIcons.Share) {
+            dismiss()
+            runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"; putExtra(Intent.EXTRA_TEXT, plain) }, resources.getString(R.string.share_message))) }
+        }
+    }
+}
+
+@Composable
+internal fun RemoteBotAssistantTurn(turn: RemoteTurn.Assistant, wrapCode: Boolean) {
+    val segments = remember(turn) { turn.botBodySegments() }
+    val error = turn.error
+    val hasError = turn.status == "error" || error != null
+    if (segments.isEmpty() && !hasError && !turn.live) return
+    val plain = remember(segments, error) { (segments.map { it.text } + listOfNotNull(error)).joinToString("\n\n") }
+    val c = Cpa.colors
+    val shape = RoundedCornerShape(18.dp)
+    val haptic = LocalHapticFeedback.current
+    var menu by remember(turn.id) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(end = 48.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box {
+            val actions = if (plain.isEmpty()) Modifier else Modifier.pressable(pressedAlpha = .85f, onLongClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                menu = true
+            }, onClick = {})
+            Column(Modifier.background(c.secondaryBackground, shape).border(.5.dp, c.separator, shape)
+                .then(actions).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                segments.forEach { RemoteMarkdown(it.text, wrapCode) }
+                if (hasError) Row(verticalAlignment = Alignment.Top) {
+                    CpaIcon(CpaIcons.Warning, null, Modifier.padding(top = 2.dp), size = 16.dp, tint = c.red)
+                    Spacer(Modifier.width(6.dp))
+                    Text(error ?: stringResource(R.string.ui_turn_generation_failed), style = cpaText(15), color = c.red)
+                }
+                if (turn.live && segments.isEmpty()) BotProcessingIndicator()
+            }
+            if (plain.isNotEmpty()) BubbleMenu(menu, plain, null) { menu = false }
+        }
+        if (!turn.live) messageTime(turn.completedAt ?: turn.messages.lastOrNull()?.details?.createdAt,
+            locale = LocalConfiguration.current.locales[0])?.let {
+            Text(it, Modifier.padding(start = 4.dp), style = cpaText(11), color = c.secondaryLabel)
+        }
+    }
+}
+
+@Composable
+private fun BotProcessingIndicator() {
+    val label = stringResource(R.string.bot_turn_background_processing)
+    val phase = if (ValueAnimator.areAnimatorsEnabled()) rememberInfiniteTransition(label = "bot-processing")
+        .animateFloat(0f, (2 * Math.PI).toFloat(), infiniteRepeatable(tween(1963, easing = LinearEasing)), label = "wave") else null
+    Row(Modifier.height(22.dp).semantics { contentDescription = label }, verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        repeat(3) { index ->
+            Box(Modifier.size(7.dp).graphicsLayer {
+                if (phase == null) alpha = .6f else {
+                    val wave = (kotlin.math.sin(phase.value - index * .45f) + 1f) / 2f
+                    alpha = .35f + wave * .55f
+                    scaleX = .82f + wave * .28f
+                    scaleY = scaleX
+                }
+            }.background(Cpa.colors.secondaryLabel, CircleShape))
+        }
     }
 }

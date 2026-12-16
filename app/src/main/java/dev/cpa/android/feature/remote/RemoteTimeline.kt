@@ -39,8 +39,10 @@ internal fun RemoteTimeline(entries: List<RemoteEntry>, loading: Boolean, modifi
     startsFollowing: Boolean = true, isPaused: Boolean = false, followRequests: Int = 0, editingEntryId: String? = null,
     inlineEditor: (@Composable (RemoteEntry) -> Unit)? = null, footer: (@Composable () -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 12.dp), emptyText: Boolean = true,
-    isBuildingSystemPrompt: Boolean = false) {
-    val turns = remember(entries, running) { remoteTurns(entries, running) }
+    isBuildingSystemPrompt: Boolean = false, isBot: Boolean = false) {
+    val turns = remember(entries, running, isBot) {
+        if (isBot) remoteBotTurns(entries, running) else remoteTurns(entries, running)
+    }
     // Keep a populated-list anchor independently: LazyListState's public position/Saver can
     // become zero while a recreated repository is still waiting for its remote snapshot.
     var savedIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -49,7 +51,7 @@ internal fun RemoteTimeline(entries: List<RemoteEntry>, loading: Boolean, modifi
     var following by rememberSaveable { mutableStateOf(startsFollowing) }
     val scope = rememberCoroutineScope()
     val paused by rememberUpdatedState(isPaused)
-    val userCount = entries.count { it.kind == "user" }
+    val userCount = if (isBot) turns.count { it is RemoteTurn.Entry && it.entry.kind == "user" } else entries.count { it.kind == "user" }
     var previousUserCount by remember { mutableIntStateOf(userCount) }
     var hasContentBaseline by remember { mutableStateOf(entries.isNotEmpty()) }
     var previousRequest by remember { mutableIntStateOf(followRequests) }
@@ -126,16 +128,17 @@ internal fun RemoteTimeline(entries: List<RemoteEntry>, loading: Boolean, modifi
     val showLatest by remember { derivedStateOf { !following && list.canScrollForward } }
     Box(modifier) {
         LazyColumn(Modifier.fillMaxSize().testTag("remote-timeline").nestedScroll(gestures), state = list,
-            verticalArrangement = Arrangement.spacedBy(24.dp), contentPadding = contentPadding) {
+            verticalArrangement = Arrangement.spacedBy(if (isBot) 16.dp else 24.dp), contentPadding = contentPadding) {
             items(turns, key = { it.id }) { turn ->
                 when (turn) {
-                    is RemoteTurn.Assistant -> RemoteAssistantTurn(turn, runningTools, wrapCode, subAgents, onSubAgent, onForkMessage, isBuildingSystemPrompt)
+                    is RemoteTurn.Assistant -> if (isBot) RemoteBotAssistantTurn(turn, wrapCode)
+                        else RemoteAssistantTurn(turn, runningTools, wrapCode, subAgents, onSubAgent, onForkMessage, isBuildingSystemPrompt)
                     is RemoteTurn.Entry -> {
                         val entry = turn.entry
                         when {
                             entry.kind == "compaction" -> CompactionDivider()
                             entry.kind == "user" && entry.id == editingEntryId && inlineEditor != null -> inlineEditor(entry)
-                            entry.kind == "user" -> UserBubble(entry, knownSkills, skillTrigger,
+                            entry.kind == "user" -> UserBubble(entry, knownSkills, skillTrigger, showsPendingStatus = !isBot,
                                 onEdit = if (onEditMessage != null && entry.pendingStatus == null) ({ onEditMessage(entry) }) else null)
                             else -> RemoteMessage(entry, wrapCode, knownSkills)
                         }

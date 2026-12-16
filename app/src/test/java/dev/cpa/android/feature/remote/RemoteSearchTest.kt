@@ -48,6 +48,26 @@ class RemoteSearchTest {
         assertEquals("new", controller.state.value.results.single().title)
         controller.close()
     }
+    @Test fun botVisibilityFiltersRecentAndLiveRemoteHits() = runTest {
+        val base = FakeRemoteRepository()
+        base.sessions.value = mapOf("c" to listOf(RemoteSession("s", "Watcher", pinned = true, botId = "b")))
+        val repo = object : RemoteDesktopRepository by base {
+            override val capabilities = kotlinx.coroutines.flow.MutableStateFlow(mapOf("c" to RemoteCapabilities(bots = emptyList())))
+            override suspend fun searchSessions(connectionId: String, query: String) =
+                listOf(RemoteSearchResult(connectionId, "s", "Watcher", 1))
+        }
+        val controller = RemoteSearchController(repo, backgroundScope)
+        controller.search(""); runCurrent()
+        assertTrue(controller.state.value.results.single().isBot)
+        assertTrue(homePinnedSessions(repo.connections.value, repo.sessions.value, null).isEmpty())
+        controller.search("watch"); advanceTimeBy(151); runCurrent()
+        assertTrue(controller.state.value.results.single().isBot)
+        repo.capabilities.value = mapOf("c" to RemoteCapabilities(defaults = RemoteDefaults(botEnabled = false), bots = emptyList()))
+        advanceTimeBy(151); runCurrent()
+        assertTrue(controller.state.value.results.isEmpty())
+        controller.search(""); runCurrent()
+        assertTrue(controller.state.value.results.isEmpty())
+    }
     @Test fun emptyQueryShowsRecentWithoutRemoteRequests() = runTest {
         val base = FakeRemoteRepository()
         base.sessions.value = mapOf("c" to (1..40).map { RemoteSession("$it", "Title", updatedAt = it.toLong()) })
