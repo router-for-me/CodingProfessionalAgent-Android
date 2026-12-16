@@ -1425,8 +1425,18 @@ class DefaultRemoteDesktopRepository(
     override suspend fun archiveCompleted(connectionId: String, projectId: String?): ArchiveResult {
         ready()
         val (life, rpc) = active(connectionId)
+        // A reconnected desktop can expose cached sessions before its first run snapshot.
+        val runs = try {
+            rpc.call("session:getActiveRuns") as? JsonArray ?: error("Invalid active runs")
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            throw IllegalStateException("Active runs unavailable", e)
+        }
+        val activeIds = runs.map { run ->
+            (run as? JsonObject)?.str("sessionId")?.takeIf { it.isNotBlank() } ?: error("Invalid active run")
+        }.toSet()
         fun eligible(session: RemoteSession) = session.inActiveGroup(projectId) && _capabilities.value[connectionId]?.botFor(session.id) == null &&
-            session.id !in _runningSessions.value[connectionId].orEmpty()
+            session.id !in activeIds && session.id !in _runningSessions.value[connectionId].orEmpty()
         val targets = rawSessions[connectionId].orEmpty().filter(::eligible)
         val archivedAt = System.currentTimeMillis()
         var attempted = 0

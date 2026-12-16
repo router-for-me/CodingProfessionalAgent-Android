@@ -127,6 +127,17 @@ class RemoteCapabilitiesRepositoryTest {
         assertFalse(wire.calls.any { it["method"] == JsonPrimitive("session:setMeta") })
     }
 
+    @Test fun archiveRequiresFreshRunSnapshotEvenWhenCachedSessionIsIdle() = runTest {
+        val wire = Wire()
+        val repo = DefaultRemoteDesktopRepository(Vault(), backgroundScope) { wire }
+        runCurrent(); repo.onForeground(); runCurrent()
+        wire.runs = """[{"sessionId":"s","runId":"r","status":"running"}]"""
+        assertEquals(ArchiveResult(0, 0), repo.archiveCompleted("c", null))
+        wire.runs = "null"
+        assertTrue(runCatching { repo.archiveCompleted("c", null) }.isFailure)
+        assertFalse(wire.calls.any { it["method"] == JsonPrimitive("session:setMeta") })
+    }
+
     @Test fun archiveCompletedIncludesPinnedButSkipsBotsRunningChildrenAndOtherGroups() = runTest {
         val wire = Wire().apply {
             runs = """[{"sessionId":"busy","runId":"r","status":"running"}]"""
