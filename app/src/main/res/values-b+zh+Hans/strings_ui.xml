@@ -65,6 +65,7 @@
     <string name="ui_composer_resume">"继续"</string>
     <string name="ui_composer_send">"发送"</string>
     <string name="ui_composer_skill_accessibility">"技能 %s"</string>
+    <string name="ui_composer_skill_pinned">"已置顶"</string>
     <string name="ui_composer_skill_kind">"技能"</string>
     <string name="ui_composer_stop">"停止"</string>
     <string name="ui_connection_add_dialog_title">"添加连接"</string>

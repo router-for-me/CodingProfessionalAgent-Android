@@ -37,6 +37,12 @@ class RemoteSkillsController(private val saved: SavedStateHandle, private val ke
         context = next
         refresh()
     }
+    suspend fun refreshSettings() {
+        val selected = context?.takeIf { it.third } ?: return
+        try { remote.refreshSkillSettings(selected.first ?: return) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Keep cached settings when the desktop is unavailable. */ }
+    }
     fun refresh() {
         val token = ++generation; job?.cancel()
         val selected = context

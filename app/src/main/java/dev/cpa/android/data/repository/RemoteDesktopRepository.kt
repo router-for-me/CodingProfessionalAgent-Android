@@ -72,6 +72,7 @@ interface RemoteDesktopRepository {
         require(references.isEmpty())
         if (images.isEmpty()) send(connectionId, sessionId, text) else sendWithAttachments(connectionId, sessionId, text, images)
     }
+    suspend fun refreshSkillSettings(connectionId: String) {}
     suspend fun loadSkills(connectionId: String, projectPath: String?): RemoteSkillCatalog = throw UnsupportedOperationException()
     suspend fun uploadAttachments(connectionId: String, sessionId: String, files: List<dev.cpa.android.core.attachments.LocalAttachment>): List<String> = throw UnsupportedOperationException()
     suspend fun sendWithAttachments(connectionId: String, sessionId: String, text: String, images: List<dev.cpa.android.core.attachments.LocalAttachment>) {

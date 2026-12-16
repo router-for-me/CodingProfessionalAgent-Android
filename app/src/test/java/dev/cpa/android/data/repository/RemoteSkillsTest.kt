@@ -9,6 +9,14 @@ import java.util.Base64
 
 class RemoteSkillsTest {
     private fun json(text: String) = Json.parseToJsonElement(text)
+    @Test fun desktopPinsAreNormalizedAndSortedBeforeUsage() {
+        val defaults = parseRemoteDefaults(json("""{"settings":{"skills":{"pinnedSkills":[" Beta ","alpha","BETA","",null,42]}}}"""))
+        assertEquals(setOf("alpha", "beta"), defaults.pinnedSkills)
+        val catalog = RemoteSkillCatalog(listOf("Alpha", "Beta", "Other").map { RemoteSkill(it, "", "") },
+            mapOf("other" to 10L, "beta" to 2L))
+        assertEquals(listOf("Beta", "Alpha", "Other"), catalog.enabled(defaults).map { it.name })
+        assertEquals("Other", catalog.enabled(RemoteDefaults()).first().name)
+    }
     private fun file(text: String) = buildJsonObject { put("dataBase64", Base64.getEncoder().encodeToString(text.toByteArray())) }
     @Test fun rootPrecedenceSymlinksFiltersAndUsageMatchDesktop() = runTest {
         val calls = mutableListOf<Pair<String, String>>()

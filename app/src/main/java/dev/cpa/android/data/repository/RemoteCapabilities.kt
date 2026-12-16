@@ -9,7 +9,9 @@ data class RemoteDefaults(val modelId: String? = null, val reasoningLevel: Strin
     val speed: String = "standard", val disabledModels: Set<String> = emptySet(),
     val modelOrder: List<String> = emptyList(), val enabledReasoningLevels: Map<String, Set<String>> = emptyMap(),
     val enableAll: Boolean = true, val skillDefaultMode: String = "auto",
-    val skillModes: Map<String, String> = emptyMap(), val skillTrigger: Char = '$', val contextWindows: Map<String, Double> = emptyMap()) {
+    val skillModes: Map<String, String> = emptyMap(), val skillTrigger: Char = '$', val contextWindows: Map<String, Double> = emptyMap(),
+    val pinnedSkills: Set<String> = emptySet()) {
+    fun isSkillPinned(name: String) = name.trim().lowercase() in pinnedSkills
     fun isSkillEnabled(name: String): Boolean = (skillModes[name]?.takeUnless { it == "default" } ?: skillDefaultMode) != "disabled"
 }
 data class RemoteCapabilities(val models: List<RemoteModel> = emptyList(), val defaults: RemoteDefaults = RemoteDefaults(), val defaultsLoaded: Boolean = false) {
@@ -54,7 +56,8 @@ internal fun parseRemoteDefaults(value: JsonElement): RemoteDefaults {
         }.toMap(), skills?.string("trigger")?.singleOrNull()?.takeIf { it in "$#/" } ?: '$',
         if ((modelSettings?.get("enableAll") as? JsonPrimitive)?.booleanOrNull == false) configs.orEmpty().mapNotNull { (id, config) ->
             ((config as? JsonObject)?.get("contextWindow")).positiveNumber()?.let { id to kotlin.math.floor(it) }
-        }.toMap() else emptyMap())
+        }.toMap() else emptyMap(),
+        skills?.get("pinnedSkills").strings().map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet())
 }
 
 private fun JsonElement?.positiveNumber(): Double? = (this as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull?.takeIf { it.isFinite() && it > 0 }

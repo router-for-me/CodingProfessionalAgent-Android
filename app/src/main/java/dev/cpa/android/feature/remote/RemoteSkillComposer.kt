@@ -67,7 +67,7 @@ internal fun skillDisplayName(name: String) = name.trim().split('-', '_').filter
 internal sealed interface ComposerMenuItem {
     val key: String
     data class Command(val command: ComposerCommand) : ComposerMenuItem { override val key = "command:${command.id}" }
-    data class Skill(val skill: RemoteSkill) : ComposerMenuItem { override val key = "skill:${skill.name}" }
+    data class Skill(val skill: RemoteSkill, val pinned: Boolean = false) : ComposerMenuItem { override val key = "skill:${skill.name}" }
 }
 
 /** Hoisted suggestions so a composer container can float the menu above its own top edge. */
@@ -106,6 +106,9 @@ internal fun RemoteSkillComposer(controller: RemoteSkillsController, text: Strin
     var focused by remember { mutableStateOf(false) }
     val query = state.draft.slashQuery?.lowercase()?.takeIf { focused }
     val skillQuery = if (query != null) query.takeIf { defaults.skillTrigger == '/' } else state.draft.skillQuery(defaults.skillTrigger)?.lowercase()?.takeIf { focused }
+    LaunchedEffect(controller, focused, skillQuery != null) {
+        if (focused) controller.refreshSettings()
+    }
     val choices = if (skillQuery == null) emptyList() else state.catalog.enabled(defaults).filter {
         if (defaults.skillTrigger == '/') it.name.startsWith(skillQuery, true) else it.name.contains(skillQuery, true)
     }
@@ -120,7 +123,7 @@ internal fun RemoteSkillComposer(controller: RemoteSkillsController, text: Strin
         field = controller.state.value.draft.editorValue()
         onEdit(selected)
     }
-    val items = if (!enabled) emptyList() else matchingCommands.map { ComposerMenuItem.Command(it) } + choices.map { ComposerMenuItem.Skill(it) }
+    val items = if (!enabled) emptyList() else matchingCommands.map { ComposerMenuItem.Command(it) } + choices.map { ComposerMenuItem.Skill(it, defaults.isSkillPinned(it.name)) }
     val select: (ComposerMenuItem) -> Unit = { item -> when (item) {
         is ComposerMenuItem.Command -> selectCommand(item.command)
         is ComposerMenuItem.Skill -> selectSkill(item.skill)
@@ -259,7 +262,12 @@ private fun ComposerMenuRow(item: ComposerMenuItem, active: Boolean, onClick: ()
             if (subtitle.isNotEmpty()) Text(subtitle, style = cpaText(15), color = c.secondaryLabel, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))
-        Text(kind, Modifier.padding(top = 2.dp), style = cpaText(13), color = c.secondaryLabel)
+        Row(Modifier.padding(top = 1.dp), horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (item is ComposerMenuItem.Skill && item.pinned)
+                CpaIcon(CpaIcons.Pin, stringResource(R.string.ui_composer_skill_pinned), size = 11.dp, tint = CpaTokens.SkillChip)
+            Text(kind, style = cpaText(13), color = c.secondaryLabel)
+        }
     }
 }
 

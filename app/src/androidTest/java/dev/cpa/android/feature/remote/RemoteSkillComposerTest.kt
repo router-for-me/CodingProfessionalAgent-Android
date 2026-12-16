@@ -26,12 +26,13 @@ class RemoteSkillComposerTest {
         compose.runOnIdle { controller.context("c", null, true) }
         compose.setContent { CpaTheme { Column {
             var text by remember { mutableStateOf("") }
-            RemoteSkillComposer(controller, text, { text = it }, RemoteDefaults(skillTrigger = '#', skillModes = mapOf("disabled" to "disabled")), true, "消息")
+            RemoteSkillComposer(controller, text, { text = it }, RemoteDefaults(skillTrigger = '#', pinnedSkills = setOf("review"), skillModes = mapOf("disabled" to "disabled")), true, "消息")
         } } }
         compose.waitUntil(5_000) { !controller.state.value.loading }
         compose.onNodeWithContentDescription("消息").performTextInput("😀 #re")
         compose.onNodeWithText("Review").assertExists()
         compose.onNodeWithText("Review source").assertExists()
+        compose.onNodeWithContentDescription("已置顶").assertExists()
         compose.onNodeWithText("技能").assertExists()
         androidx.test.espresso.Espresso.closeSoftKeyboard()
         compose.onNodeWithContentDescription("消息").performTextInput("\n")

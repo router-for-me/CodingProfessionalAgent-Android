@@ -65,6 +65,7 @@
     <string name="ui_composer_resume">"Resume"</string>
     <string name="ui_composer_send">"Send"</string>
     <string name="ui_composer_skill_accessibility">"Skill %s"</string>
+    <string name="ui_composer_skill_pinned">"Pinned"</string>
     <string name="ui_composer_skill_kind">"Skill"</string>
     <string name="ui_composer_stop">"Stop"</string>
     <string name="ui_connection_add_dialog_title">"Add Connection"</string>

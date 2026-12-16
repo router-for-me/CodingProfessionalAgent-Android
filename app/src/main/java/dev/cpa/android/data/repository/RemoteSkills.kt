@@ -16,7 +16,8 @@ data class SkillReference(val start: Int, val name: String) {
 data class RemoteSkill(val name: String, val description: String, val filePath: String)
 data class RemoteSkillCatalog(val skills: List<RemoteSkill>, val usage: Map<String, Long>) {
     fun enabled(defaults: RemoteDefaults): List<RemoteSkill> = skills.filter { defaults.isSkillEnabled(it.name) }
-        .sortedWith(compareByDescending<RemoteSkill> { usage[it.name.lowercase(Locale.ROOT)] ?: 0L }
+        .sortedWith(compareByDescending<RemoteSkill> { defaults.isSkillPinned(it.name) }
+            .thenByDescending { usage[it.name.lowercase(Locale.ROOT)] ?: 0L }
             .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 }
 

@@ -1008,6 +1008,21 @@ class DefaultRemoteDesktopRepository(
             }
         }
     }
+    override suspend fun refreshSkillSettings(connectionId: String) {
+        ready()
+        val (life, rpc) = active(connectionId)
+        life.refresh.withLock {
+            if (!synchronized(lock) { current(life, rpc) }) return
+            val value = rpc.call("kvstore:get", listOf(JsonPrimitive("app-state"))) as? JsonObject ?: return
+            if (value["settings"] !is JsonObject) return
+            synchronized(lock) {
+                if (current(life, rpc)) {
+                    val caps = _capabilities.value[connectionId] ?: RemoteCapabilities()
+                    _capabilities.value += connectionId to caps.copy(defaults = parseRemoteDefaults(value), defaultsLoaded = true)
+                }
+            }
+        }
+    }
     override suspend fun loadSkills(connectionId: String, projectPath: String?): RemoteSkillCatalog {
         ready(); val (life, rpc) = active(connectionId)
         val result = scanRemoteSkills(projectPath) { method, args ->
