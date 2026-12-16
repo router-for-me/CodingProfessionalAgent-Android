@@ -34,6 +34,21 @@ class RemoteNewThreadTest {
         override suspend fun openThread(connectionId: String, sessionId: String) { inspected++ }
         override suspend fun acknowledgeOutcome(connectionId: String, sessionId: String) { acknowledged++ }
     }
+    @Test fun ordinaryComposersIgnoreMoreRecentBotRuntime() = runTest {
+        val repo = Repo()
+        repo.base.projects.value = emptyMap()
+        repo.base.sessions.value = mapOf("c" to listOf(
+            RemoteSession("chat", "Chat", modelId = "a", reasoningEffort = "high", updatedAt = 1),
+            RemoteSession("bot", "Watcher", modelId = "b", updatedAt = 2, botId = "watcher")))
+        val saved = SavedStateHandle()
+        val target = RemoteNewThreadController(saved, repo, backgroundScope)
+        val home = RemoteHomeComposer(saved, repo, backgroundScope, target)
+        target.open("c"); runCurrent()
+        assertEquals("a", home.state.value.model?.id)
+        assertEquals("a", target.state.value.modelId)
+        assertEquals("high", target.state.value.reasoning)
+    }
+
     @Test fun projectDefaultsAndExplicitNoProjectStayDistinctAndSpeedNormalizes() = runTest {
         val repo = Repo()
         repo.base.projects.value = mapOf("c" to listOf(RemoteProject("p", "Pinned", "/src", pinned = true)))

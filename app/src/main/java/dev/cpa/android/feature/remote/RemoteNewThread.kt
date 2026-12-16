@@ -139,7 +139,7 @@ class RemoteNewThreadController(private val saved: SavedStateHandle, private val
         val key = id to project?.id
         val changed = selectionKey != key
         val caps = capabilities.value[id] ?: RemoteCapabilities()
-        val last = remote.sessions.value[id].orEmpty().filter { it.projectId == project?.id && !it.modelId.isNullOrBlank() }.maxByOrNull { it.updatedAt }
+        val last = remote.sessions.value[id].orEmpty().filter { it.inActiveGroup(project?.id) && !it.modelId.isNullOrBlank() }.maxByOrNull { it.updatedAt }
         val model = previous.modelId.takeIf { !changed && caps.availableModels.any { m -> m.id == it } }
             ?: caps.availableModels.find { it.id == last?.modelId }?.id ?: caps.preferredModel()?.id
         val choices = caps.reasoningChoices(model)

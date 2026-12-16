@@ -25,7 +25,7 @@ class RemoteHomeComposer(private val saved: SavedStateHandle, private val remote
                 val connection = visible.firstOrNull { it.phase == ConnectionPhase.Connected } ?: visible.firstOrNull()
                 val project = projects[connection?.id].orEmpty().let { ps -> ps.firstOrNull { it.pinned } ?: ps.firstOrNull() }
                 val capabilities = caps[connection?.id] ?: RemoteCapabilities()
-                val last = sessions[connection?.id].orEmpty().filter { it.projectId == project?.id && !it.modelId.isNullOrBlank() }.maxByOrNull { it.updatedAt }
+                val last = sessions[connection?.id].orEmpty().filter { it.inActiveGroup(project?.id) && !it.modelId.isNullOrBlank() }.maxByOrNull { it.updatedAt }
                 val model = capabilities.availableModels.find { it.id == last?.modelId } ?: capabilities.preferredModel()
                 Triple(connection, project, capabilities to model)
             }.collect { (connection, project, choice) ->
