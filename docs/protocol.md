@@ -52,7 +52,7 @@ I `DesktopClient.swift:578–839`；D `src/main/services/web/rpcTransport.ts`：
 | kvstore:get | `["projects" / "cachedModels" / "app-state"]` | 项目数组 / 模型数组 / settings 对象 |
 | kvstore:set | `["projects", rawProjects]` | 整表写；保留未知字段 |
 | session:listSessions | `[]` | RemoteSession[]，顶层列表 |
-| session:get | `[sessionId]` | null 或 `{id,version,entriesRevision,entries,subAgents?,workLocation?,worktreePath?,environmentId?,worktreeSetup?}`；iOS 忽略 revision |
+| session:get | `[sessionId, options?]` | 不传 options 返回完整快照（分叉等读写场景）。`{view:"bot-chat-v1",beforeIndex?}` 对 Bot 返回 `{id,botId,historyVersion,entries,nextBeforeIndex?,subAgents?}`，向前翻页，版本变化须丢弃重读；普通会话和旧桌面返回完整快照。`{view:"subagents-v1"}` 仅取 `{id,subAgents}` |
 | session:setMeta | `[partialMeta含id]` | 创建/更新元数据，等待广播更新 UI |
 | session:set | `[newSessionId,{...meta,entries}]` | fork 写快照，随后 setMeta 公告 |
 | session:search | `[query,limit]` | `{sessionId,title,projectId?,branch?,updatedAt,matchType,snippet?}[]` |

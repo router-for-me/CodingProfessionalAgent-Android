@@ -412,6 +412,53 @@ class DefaultRemoteDesktopRepositoryTest {
         assertTrue(repo.runningSessions.value["c"].isNullOrEmpty())
     }
 
+    @Test fun botHistoryRestartsAfterEditAndSubAgentRefreshPreservesEntries() = runTest {
+        val wire = Wire()
+        val repo = DefaultRemoteDesktopRepository(Vault(listOf(connection())), backgroundScope) { wire }
+        runCurrent(); repo.onForeground(); runCurrent()
+        val state = repo.observeThread("c", "s")
+        wire.held.add("session:get")
+        fun reply(options: String, result: String) {
+            val call = wire.calls.last()
+            assertEquals(Json.parseToJsonElement(options), call["args"]!!.jsonArray[1])
+            wire.reply(call, result); runCurrent()
+        }
+        val first = """{"view":"bot-chat-v1"}"""
+        val older = """{"view":"bot-chat-v1","beforeIndex":2}"""
+        val opening = launch { repo.openThread("c", "s") }; runCurrent()
+        reply(first, """{"botId":"bot","historyVersion":"1","entries":[{"id":"old"}],"nextBeforeIndex":2}""")
+        assertEquals("bot", state.value.snapshotBotId)
+        assertTrue(state.value.entries.isEmpty())
+        reply(older, """{"historyVersion":"2","entries":[]}""")
+        reply(first, """{"historyVersion":"2","entries":[{"id":"b"}],"nextBeforeIndex":2,"subAgents":[{"id":"x","parentSessionId":"s"}]}""")
+        reply(older, """{"historyVersion":"2","entries":[{"id":"a"}]}""")
+        opening.join()
+        assertEquals("x", state.value.subAgents.single().id)
+        val refresh = launch { repo.refreshSubAgents("c", "s") }; runCurrent()
+        reply("""{"view":"subagents-v1"}""", """{"subAgents":[{"id":"x","name":"updated","parentSessionId":"s"}]}""")
+        refresh.join()
+        assertEquals("updated", state.value.subAgents.single().name)
+        assertEquals(listOf("a", "b"), state.value.entries.map { it.id })
+    }
+
+    @Test fun brokenBotPageNeverReplacesPriorSnapshot() = runTest {
+        val wire = Wire()
+        val repo = DefaultRemoteDesktopRepository(Vault(listOf(connection())), backgroundScope) { wire }
+        runCurrent(); repo.onForeground(); runCurrent()
+        val state = repo.observeThread("c", "s")
+        wire.held.add("session:get")
+        val initial = launch { repo.openThread("c", "s") }; runCurrent()
+        wire.reply(wire.calls.last(), """{"entries":[{"id":"saved"}]}"""); initial.join()
+        val tail = """{"entries":[{"id":"tail"}],"nextBeforeIndex":1}"""
+        for (bad in listOf(tail, """{"entries":[]}""", "null")) {
+            val opening = launch { repo.openThread("c", "s") }; runCurrent()
+            wire.reply(wire.calls.last(), tail); runCurrent()
+            wire.reply(wire.calls.last(), bad); opening.join()
+            assertEquals(RemoteProblem.SessionLoadFailed, state.value.error)
+            assertEquals("saved", state.value.entries.single().id)
+        }
+    }
+
     @Test fun snapshotOverlaidByWholeLiveEntriesAndStaleRunCannotOverwrite() = runTest {
         val wire = Wire()
         val repo = DefaultRemoteDesktopRepository(Vault(listOf(connection())), backgroundScope) { wire }

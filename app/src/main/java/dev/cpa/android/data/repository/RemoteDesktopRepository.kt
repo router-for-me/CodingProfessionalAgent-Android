@@ -45,7 +45,7 @@ data class RemoteThread(
     val connectionId: String, val sessionId: String, val entries: List<RemoteEntry> = emptyList(),
     val running: Boolean = false, val loading: Boolean = false, val error: RemoteProblem? = null,
     val outcomeUnknown: Boolean = false, val editAwaitingStart: Boolean = false, val runningTools: Map<String, RemoteRunningTool> = emptyMap(), val subAgents: List<RemoteSubAgent> = emptyList(), val wasStopped: Boolean = false,
-    val isBuildingSystemPrompt: Boolean = false
+    val isBuildingSystemPrompt: Boolean = false, val snapshotBotId: String? = null
 )
 private val DefaultWrapCode = kotlinx.coroutines.flow.MutableStateFlow(true)
 
@@ -137,6 +137,7 @@ interface RemoteDesktopRepository {
     /** Explicit confirmation after a successful authoritative reload; production rejects premature confirmation. */
     suspend fun acknowledgeOutcome(connectionId: String, sessionId: String) {}
     suspend fun openThread(connectionId: String, sessionId: String)
+    suspend fun refreshSubAgents(connectionId: String, sessionId: String) = openThread(connectionId, sessionId)
     suspend fun createSession(connectionId: String, projectId: String?, title: String): String
     suspend fun send(connectionId: String, sessionId: String, text: String, modelId: String? = null)
     suspend fun stop(connectionId: String, sessionId: String)

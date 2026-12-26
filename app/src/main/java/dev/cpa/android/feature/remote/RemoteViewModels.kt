@@ -163,6 +163,7 @@ class RemoteThreadViewModel(private val saved: SavedStateHandle, private val rem
     fun gitBrowser(scope: kotlinx.coroutines.CoroutineScope) = RemoteGitController(connectionId, remote, scope)
     fun fileBrowser(scope: kotlinx.coroutines.CoroutineScope) = RemoteFilesController(connectionId, remote, scope)
     fun observeChild(session: String) = remote.observeThread(connectionId, session)
+    suspend fun refreshSubAgents() = remote.refreshSubAgents(connectionId, sessionId)
     suspend fun loadChild(session: String) = remote.openThread(connectionId, session)
     val thread = remote.observeThread(connectionId, sessionId)
     val connections = remote.connections
@@ -236,7 +237,7 @@ class RemoteThreadViewModel(private val saved: SavedStateHandle, private val rem
     init {
         if (mutable.value.draft.length > 20_000) saved.remove<String>(draftKey)
         // Reconnect refreshes all observed threads, including a notification opened offline.
-        if (connections.value.any { it.id == connectionId && it.phase == ConnectionPhase.Connected }) reload()
+        if (!saved.contains("agentId") && connections.value.any { it.id == connectionId && it.phase == ConnectionPhase.Connected }) reload()
         viewModelScope.launch {
             combine(connections, sessions, projects) { _, _, _ -> Unit }.collect {
                 val session = sessions.value[connectionId].orEmpty().find { it.id == sessionId }

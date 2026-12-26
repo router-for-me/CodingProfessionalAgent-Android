@@ -216,7 +216,7 @@ class RemoteCapabilitiesRepositoryTest {
         wire.sessions = "[]"
         repo.refresh("c")
         val reads = wire.calls.filter { it["method"] == JsonPrimitive("session:get") }
-        assertEquals(JsonPrimitive("opened"), reads.single()["args"]!!.jsonArray.single())
+        assertEquals(JsonPrimitive("opened"), reads.single()["args"]!!.jsonArray.first())
     }
 
     @Test fun archiveCompletedIncludesPinnedButSkipsBotsRunningChildrenAndOtherGroups() = runTest {

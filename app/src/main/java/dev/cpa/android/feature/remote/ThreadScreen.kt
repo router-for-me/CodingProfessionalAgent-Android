@@ -82,9 +82,9 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
     val connected = connection?.phase == ConnectionPhase.Connected
     val caps = capsByConnection[vm.connectionId] ?: RemoteCapabilities()
     val session = sessions[vm.connectionId].orEmpty().find { it.id == vm.sessionId }
-    val bot = caps.botFor(vm.sessionId, session?.botId)
+    val bot = caps.botFor(vm.sessionId, session?.botId ?: thread.snapshotBotId)
     var wasBot by rememberSaveable(vm.sessionId) { mutableStateOf(false) }
-    val isBot = wasBot || bot != null || session?.isBotSession == true
+    val isBot = wasBot || bot != null || session?.isBotSession == true || thread.snapshotBotId != null
     LaunchedEffect(isBot) { if (isBot) wasBot = true }
     val deletedBot = isBot && (thread.error == RemoteProblem.SessionDeleted || (caps.bots != null && bot == null && session == null))
     val botBusy = composer.pending || thread.loading || !connected || composer.unknown || thread.outcomeUnknown

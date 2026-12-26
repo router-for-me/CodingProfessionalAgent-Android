@@ -40,7 +40,14 @@ internal fun SubAgentRoute(vm: RemoteThreadViewModel, agentId: String, icons: Ma
     val connected = connection?.phase == ConnectionPhase.Connected
     val caps = capabilities[vm.connectionId] ?: RemoteCapabilities()
     var loadFailed by remember { mutableStateOf(false) }
-    var retry by remember(sessionId) { mutableIntStateOf(0) }
+    var retry by remember { mutableIntStateOf(0) }
+    var parentLoaded by remember(connected, retry) { mutableStateOf(false) }
+    LaunchedEffect(connected, retry) {
+        if (!connected) return@LaunchedEffect
+        try { vm.refreshSubAgents(); parentLoaded = true }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { if (vm.thread.value.subAgents.none { it.id == agentId }) loadFailed = true }
+    }
     LaunchedEffect(sessionId, connected, retry) {
         if (!connected || sessionId == null) return@LaunchedEffect
         loadFailed = false
@@ -88,7 +95,7 @@ internal fun SubAgentRoute(vm: RemoteThreadViewModel, agentId: String, icons: Ma
                         loadFailed || child?.error != null -> EmptyState(CpaIcons.Warning, stringResource(R.string.ui_thread_load_failed_title),
                             child?.error?.let { repositoryProblem(it) } ?: stringResource(R.string.subagent_load_failed),
                             actionTitle = stringResource(R.string.ui_common_retry), onAction = { retry++ })
-                        record == null && !parent.loading && parent.entries.isNotEmpty() -> Text(stringResource(R.string.subagent_not_loaded), style = cpaText(13), color = c.secondaryLabel)
+                        record == null && parentLoaded -> Text(stringResource(R.string.subagent_not_loaded), style = cpaText(13), color = c.secondaryLabel)
                         child == null || child.loading || !connected -> ConversationLoading(ConnectionIcon.of(icons[vm.connectionId]), name, connected)
                         record?.inProgress != true -> Text(stringResource(R.string.ui_subagent_no_messages), style = cpaText(13), color = c.secondaryLabel)
                     }

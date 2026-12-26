@@ -650,6 +650,66 @@ class DefaultRemoteDesktopRepository(
         if (running && stored.kind == "user" && local != null && local.pendingStatus in setOf("queue", "steer") &&
             local.details.createdAt != null && local.details.createdAt == stored.details.createdAt) local else stored
 
+    override suspend fun refreshSubAgents(connectionId: String, sessionId: String) {
+        ready()
+        val (life, rpc) = active(connectionId)
+        val obj = rpc.call("session:get", listOf(JsonPrimitive(sessionId), buildJsonObject { put("view", "subagents-v1") }))
+            as? JsonObject ?: error("Invalid session snapshot")
+        val agents = parseSubAgents(obj["subAgents"]).filter { it.parentSessionId == sessionId }
+        synchronized(lock) {
+            if (!current(life, rpc)) return
+            val store = thread(connectionId, sessionId)
+            if (!store.deleted) store.state.value = store.state.value.copy(
+                subAgents = mergeSubAgents(store.state.value.subAgents, agents, snapshot = true))
+        }
+    }
+
+    // Older desktops ignore the view and return a single full snapshot. Only publish a complete history.
+    private suspend fun loadHistory(life: Lifetime, rpc: DesktopRpcClient, session: String, store: ThreadStore):
+        Pair<List<RemoteEntry>, List<RemoteSubAgent>> {
+        val pages = mutableListOf<List<RemoteEntry>>()
+        var agents = emptyList<RemoteSubAgent>()
+        var before: Long? = null
+        var version: String? = null
+        var restarted = false
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val options = buildJsonObject {
+                put("view", "bot-chat-v1")
+                before?.let { put("beforeIndex", it) }
+            }
+            val obj = rpc.call("session:get", listOf(JsonPrimitive(session), options)) as? JsonObject
+                ?: error("Invalid session snapshot")
+            synchronized(lock) {
+                check(current(life, rpc) && !store.deleted) { "Session closed" }
+                if (before == null) obj.string("botId")?.takeIf { it.isNotBlank() }?.let {
+                    store.state.value = store.state.value.copy(snapshotBotId = it)
+                }
+            }
+            val pageVersion = obj.string("historyVersion")
+            if (before == null) {
+                version = pageVersion
+                agents = parseSubAgents(obj["subAgents"]).filter { it.parentSessionId == session }
+            } else if (version != pageVersion) {
+                check(!restarted && pageVersion != null) { "Unstable session history" }
+                restarted = true
+                pages.clear()
+                before = null
+                continue
+            }
+            val array = obj["entries"] as? JsonArray ?: error("Invalid session entries")
+            val next = obj["nextBeforeIndex"]
+            check(array.isNotEmpty() || (before == null && next == null)) { "Empty history page" }
+            fun decode() = array.map { parseEntry(it.jsonObject) ?: error("Missing entry id") }
+            pages.add(if (array.size >= 100) withContext(Dispatchers.Default) { decode() } else decode())
+            if (next == null) break
+            val cursor = (next as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+            check(cursor != null && cursor in 1L until (before ?: 9007199254740992L)) { "Invalid history cursor" }
+            before = cursor
+        }
+        return (pages.singleOrNull() ?: pages.asReversed().flatten()) to agents
+    }
+
     private suspend fun reload(life: Lifetime, rpc: DesktopRpcClient, session: String) {
         val store = synchronized(lock) {
             if (!current(life, rpc)) return
@@ -664,14 +724,9 @@ class DefaultRemoteDesktopRepository(
                 Triple(store.unknownRevision, store.readEcho, store.removedFollowUps.toSet())
             }
             try {
-                val snapshot = rpc.call("session:get", listOf(JsonPrimitive(session)))
+                val (entries, agents) = loadHistory(life, rpc, session, store)
                 synchronized(lock) {
                     if (!current(life, rpc) || store.deleted) return@synchronized
-                    val obj = snapshot as? JsonObject ?: error(if (snapshot == JsonNull) "Session not found" else "Invalid session snapshot")
-                    val array = obj["entries"] as? JsonArray ?: error("Invalid session entries")
-                    val entries = array.map { item ->
-                        parseEntry(item as? JsonObject ?: error("Invalid entry")) ?: error("Missing entry id")
-                    }
                     val merged = linkedMapOf<String, RemoteEntry>()
                     val running = store.state.value.running
                     val current = store.state.value.entries.associateBy { it.id }
@@ -696,14 +751,14 @@ class DefaultRemoteDesktopRepository(
                             }) store.edit = null
                     }
                     store.state.value = store.state.value.copy(entries = merged.values.toList(), loading = false,
-                        error = null, subAgents = mergeSubAgents(store.state.value.subAgents, parseSubAgents(obj["subAgents"]).filter { it.parentSessionId == session }, snapshot = true))
+                        error = null, subAgents = mergeSubAgents(store.state.value.subAgents, agents, snapshot = true))
                     if (echo != null && store.readEcho === echo && !store.state.value.running) {
                         reconcileReadEcho(life, rpc, store, echo, entries)
                     }
                     if (revision == store.unknownRevision) store.unknownNeedsRefresh = false
                 }
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { synchronized(lock) { if (current(life, rpc)) store.state.value = store.state.value.copy(error = RemoteProblem.SessionLoadFailed) } }
+            catch (_: Exception) { synchronized(lock) { if (current(life, rpc) && !store.deleted) store.state.value = store.state.value.copy(error = RemoteProblem.SessionLoadFailed) } }
             finally { synchronized(lock) { if (current(life, rpc)) { store.overlay = null; store.state.value = store.state.value.copy(loading = false) } } }
         }
     }
@@ -827,8 +882,9 @@ class DefaultRemoteDesktopRepository(
             check(edit != null || !thread(connectionId, sessionId).state.value.editAwaitingStart) { "Wait for the edited message to start" }
             val session = rawSessions[connectionId]?.find { it.id == sessionId }
             val caps = _capabilities.value[connectionId] ?: RemoteCapabilities()
-            val bot = caps.botFor(sessionId, session?.botId)
-            val botSession = bot != null || session?.isBotSession == true
+            val botId = session?.botId ?: threads[connectionId to sessionId]?.state?.value?.snapshotBotId
+            val bot = caps.botFor(sessionId, botId)
+            val botSession = bot != null || !botId.isNullOrBlank()
             val selected = if (botSession) bot?.modelId?.takeIf { it.isNotEmpty() } ?: session?.modelId
                 else modelId ?: session?.modelId ?: caps.preferredModel()?.id
             require(caps.models.isEmpty() || selected != null) { "No enabled model available" }
@@ -1366,7 +1422,8 @@ class DefaultRemoteDesktopRepository(
     override suspend fun setSessionPinned(connectionId: String, sessionId: String, pinned: Boolean) =
         setMeta(connectionId, sessionId, buildJsonObject { put("pinned", pinned) })
     private fun isBot(connection: String, session: String) =
-        rawSessions[connection]?.any { it.id == session && it.isBotSession } == true ||
+        threads[connection to session]?.state?.value?.snapshotBotId != null ||
+            rawSessions[connection]?.any { it.id == session && it.isBotSession } == true ||
             _capabilities.value[connection]?.botFor(session) != null
 
     // Called under lock. Bot streams use visible content, not run completion, for unread state.
@@ -2004,8 +2061,7 @@ class DefaultRemoteDesktopRepository(
                     store.state.value.entries.associateBy { it.id }
                 }
                 try {
-                    val snapshot = rpc.call("session:get", listOf(JsonPrimitive(session))) as? JsonObject ?: return@withLock
-                    val users = snapshot["entries"].objects().mapNotNull(::parseEntry).filter { it.kind == "user" }
+                    val users = loadHistory(life, rpc, session, store).first.filter { it.kind == "user" }
                     synchronized(lock) {
                         if (!current(life, rpc) || store.deleted) return@synchronized
                         val entries = store.state.value.entries.associateByTo(linkedMapOf()) { it.id }
