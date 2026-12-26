@@ -7,6 +7,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import dev.cpa.android.core.designsystem.CpaTheme
 import dev.cpa.android.core.localization.AppLocaleRule
 import dev.cpa.android.data.repository.*
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -39,6 +41,23 @@ class BotViewsTest {
         }
         compose.onNodeWithText("Watcher").assertDoesNotExist()
         compose.onNodeWithText("Hidden duplicate").assertDoesNotExist()
+    }
+
+    @Test fun snapshotBotHidesContextUsageEvenBeforeSessionListSyncs() {
+        val repo = UiFakeRepository().apply {
+            showContextUsage.value = true
+            capabilities.value = mapOf("c" to RemoteCapabilities(listOf(RemoteModel("m", contextWindow = 1000.0)), RemoteDefaults(modelId = "m")))
+            val details = RemoteEntryDetails(usage = buildJsonObject { put("totalTokens", 500) })
+            thread("session").value = RemoteThread("c", "session", listOf(RemoteEntry("a", "assistant", "reply", details = details)))
+        }
+        val vm = threadViewModel(repo, "session")
+        compose.setContent { CpaTheme { RemoteThreadRoute(vm) {} } }
+        compose.onNodeWithText("Context used: 50%").assertExists()
+        compose.runOnIdle {
+            val thread = repo.thread("session")
+            thread.value = thread.value.copy(snapshotBotId = bot.id)
+        }
+        compose.onNodeWithText("Context used: 50%").assertDoesNotExist()
     }
 
     @Test fun botThreadHidesInternalTextAndOpensBotSettingsInsteadOfChatControls() {

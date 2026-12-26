@@ -235,7 +235,7 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
                     Text(stringResource(R.string.ui_ask_banner), Modifier.weight(1f), style = cpaText(15, FontWeight.Medium), color = c.accent)
                     CpaIcon(CpaIcons.ChevronUp, null, size = 13.dp, tint = c.accent)
                 }
-                if (showContext) remoteContextUsage(thread.entries, session?.modelId, caps)?.takeIf { it.isFinite() }?.let {
+                if (showContext && !isBot) remoteContextUsage(thread.entries, session?.modelId, caps)?.takeIf { it.isFinite() }?.let {
                     Text(stringResource(R.string.ui_thread_context_usage, (it * 100).roundToInt()), Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                         style = cpaText(12), color = c.secondaryLabel, textAlign = TextAlign.End)
                 }
