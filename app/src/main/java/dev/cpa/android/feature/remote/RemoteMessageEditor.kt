@@ -14,7 +14,8 @@ data class MessageEditState(val open: Boolean = false, val entryId: String? = nu
 /** Independent from the send composer: editing must never overwrite an unsent prompt or its attachments. */
 class RemoteMessageEditor(private val saved: SavedStateHandle, private val key: String,
     private val connectionId: String, private val sessionId: String, private val remote: RemoteDesktopRepository,
-    private val scope: CoroutineScope, private val blocked: () -> Boolean = { false }, private val knownSkills: () -> List<RemoteSkill> = { emptyList() }) {
+    private val scope: CoroutineScope, private val blocked: () -> Boolean = { false }, private val awaitRuntime: suspend () -> Unit = {},
+    private val knownSkills: () -> List<RemoteSkill> = { emptyList() }) {
     private val mutable = MutableStateFlow(MessageEditState(open = saved["$key:open"] ?: false,
         entryId = saved["$key:entry"], draft = saved["$key:text"] ?: "", unknown = saved["$key:uncertain"] ?: false))
     val state = mutable.asStateFlow()
@@ -69,6 +70,8 @@ class RemoteMessageEditor(private val saved: SavedStateHandle, private val key: 
         mutable.update { it.copy(pending = true, inspected = false, error = null) }; persist()
         scope.launch {
             try {
+                awaitRuntime()
+                if (blocked() || thread.value.outcomeUnknown || thread.value.running) return@launch
                 remote.editMessage(connectionId, sessionId, id, payload.text, payload.references)
                 check(!thread.value.outcomeUnknown)
                 skills.sent(payload.references); skills.edit("")

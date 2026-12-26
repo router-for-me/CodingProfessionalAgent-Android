@@ -95,16 +95,19 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
     val currentModel = caps.models.find { it.id == currentModelId }
     val choices = caps.reasoningChoices(currentModelId)
     val currentReasoning = session?.reasoningEffort?.takeIf(String::isNotEmpty) ?: caps.defaults.reasoningLevel
-    val currentSpeed = if ((session?.speed ?: caps.defaults.speed) == "fast") "fast" else "standard"
+    val currentSpeed = currentModel.runtimeSpeed(composer.pendingSpeed ?: session?.speed ?: caps.defaults.speed)
     var pickedReasoning by rememberSaveable { mutableStateOf<String?>(null) }
     val shownReasoning = pickedReasoning ?: currentReasoning
-    val commandEnabled = connected && !thread.editAwaitingStart && !thread.running && !thread.loading && !thread.outcomeUnknown && !composer.pending && !composer.unknown
+    val runtimeEnabled = connected && !thread.editAwaitingStart && !thread.loading && !thread.outcomeUnknown && !composer.pending && !composer.unknown
+    val commandEnabled = runtimeEnabled && !thread.running
     val modelTitle = currentModel?.label ?: currentModelId ?: stringResource(R.string.ui_common_default_model)
     var reasoningOpen by rememberSaveable { mutableStateOf(false) }
     var modelSheet by rememberSaveable { mutableStateOf(false) }
     var sheetModel by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetReasoning by rememberSaveable { mutableStateOf<String?>(null) }
-    var sheetSpeed by rememberSaveable { mutableStateOf("standard") }
+    var originalModel by rememberSaveable { mutableStateOf<String?>(null) }
+    var originalReasoning by rememberSaveable { mutableStateOf<String?>(null) }
+    var sheetSpeed by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetLocked by rememberSaveable { mutableStateOf(false) }
     var askOpen by rememberSaveable { mutableStateOf(false) }
     var presentedAsk by rememberSaveable { mutableStateOf<String?>(null) }
@@ -134,23 +137,35 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
         onStopOrDispose { vm.ask.close() }
     }
     fun applyPicked() {
-        pickedReasoning?.takeIf { it != currentReasoning }?.let { vm.runtime(null, it, null) }
+        pickedReasoning?.takeIf { it != currentReasoning }?.let { vm.runtime(null, it, null, currentModelId) }
         pickedReasoning = null // Outside the picker, only display the desktop’s confirmed value.
     }
+    fun setSpeed(speed: String) {
+        if ((modelSheet && sheetLocked && originalModel != currentModelId) || speed == (vm.composer.value.pendingSpeed ?: currentSpeed)) return
+        vm.runtime(null, null, speed, currentModelId) {
+            if (!modelSheet) notice.show(if (speed == "fast") fastOnNotice else fastOffNotice)
+        }
+    }
+    fun toggleFast() = setSpeed(if ((vm.composer.value.pendingSpeed ?: currentSpeed) == "fast") "standard" else "fast")
     fun openModelSheet() {
         sheetLocked = thread.running
         sheetModel = currentModelId
         sheetReasoning = shownReasoning?.takeIf { level -> caps.reasoningChoices(currentModelId).any { it.id == level } } ?: caps.preferredReasoning(currentModelId)
-        sheetSpeed = currentSpeed
+        originalModel = sheetModel
+        originalReasoning = sheetReasoning
+        sheetSpeed = null
         modelSheet = true
     }
     fun closeModelSheet() {
         modelSheet = false
-        val reasoning = sheetReasoning ?: "off"
-        if (sheetLocked) { if (reasoning != currentReasoning) vm.runtime(null, reasoning, null); return }
-        if (thread.running || sheetModel == null) return
-        val changed = sheetModel != currentModelId || reasoning != shownReasoning || sheetSpeed != currentSpeed
-        if (changed) { vm.runtime(sheetModel, reasoning, sheetSpeed) { notice.show(modelUpdated) } }
+        if (sheetModel == null || (!sheetLocked && thread.running)) return
+        val model = sheetModel.takeIf { it != originalModel }
+        val reasoning = (sheetReasoning ?: "off").takeIf { model != null || sheetReasoning != originalReasoning }
+        if (sheetLocked) {
+            if (reasoning != null && originalModel == currentModelId) vm.runtime(null, reasoning, null, originalModel)
+        } else if (model != null || reasoning != null || sheetSpeed != null) {
+            vm.runtime(model, reasoning, sheetSpeed, originalModel, idleSheet = true) { notice.show(modelUpdated) }
+        }
     }
     val title = bot?.name?.takeIf(String::isNotEmpty) ?: session?.title?.ifBlank { null } ?: stringResource(if (thread.loading && session == null) R.string.ui_thread_chat_title else R.string.ui_home_new_chat)
     val subtitleDetail = if (isBot) {
@@ -252,13 +267,11 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
                     val hasContent = composer.draft.isNotBlank() || attachments.items.isNotEmpty()
                     val field: @Composable (ComposerMenuState) -> Unit = { menuState ->
                         RemoteSkillComposer(vm.skills, composer.draft, vm::edit, caps.defaults, !composer.pending, placeholder,
-                            if (!commandEnabled) emptyList() else composerCommands(
-                                fast = if (currentModel?.supportsFast == true) ({
-                                    val next = if (currentSpeed == "fast") "standard" else "fast"
-                                    vm.runtime(null, null, next); notice.show(if (next == "fast") fastOnNotice else fastOffNotice)
-                                }) else null,
-                                compact = if (thread.entries.isNotEmpty()) ({ vm.runAction(RemoteRunAction.Compact); notice.show(compactNotice) }) else null,
-                                model = ::openModelSheet, fastOn = currentSpeed == "fast", currentModel = currentModel?.label).filter { !isBot || it.id == "compact" },
+                            if (!runtimeEnabled) emptyList() else composerCommands(
+                                fast = if (!isBot && currentModel?.supportsFast == true) ::toggleFast else null,
+                                compact = if (commandEnabled && thread.entries.isNotEmpty()) ({ vm.runAction(RemoteRunAction.Compact); notice.show(compactNotice) }) else null,
+                                model = ::openModelSheet, fastOn = currentSpeed == "fast", currentModel = currentModel?.label)
+                                .filter { it.id != "model" || (commandEnabled && !isBot) },
                             maxLines = 6, menuState = menuState, focusRequester = focus, modifier = Modifier.testTag("thread-composer"))
                     }
                     val strip: (@Composable () -> Unit)? = if (attachments.items.isNotEmpty() || attachments.processing > 0) ({ ComposerAttachmentStrip(vm.attachments, !composer.pending && !composer.unknown) }) else null
@@ -268,7 +281,7 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
                     else ExpandedComposer(field = field, attachments = strip, hasContent = hasContent, canSend = canSend,
                         running = thread.running, canResume = connected && thread.canResume() && !composer.pending, sending = rawComposer.pending,
                         modelName = modelTitle, reasoningProgress = reasoningProgress(choices, shownReasoning),
-                        onReasoning = { if (choices.isEmpty()) { if (!thread.running) { focusManager.clearFocus(); openModelSheet() } } else { focusManager.clearFocus(); reasoningOpen = true } },
+                        onReasoning = { if (choices.isEmpty()) { if (!thread.running || currentModel?.supportsFast == true) { focusManager.clearFocus(); openModelSheet() } } else { focusManager.clearFocus(); reasoningOpen = true } },
                         onAttach = { attachMenu = true }, attachEnabled = pickers.enabled,
                         onSubmit = submit,
                         onStop = vm::stop, onResume = { vm.runAction(RemoteRunAction.Resume) }, modifier = Modifier.testTag("thread-composer-card"))
@@ -278,16 +291,18 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
         AttachmentMenuOverlay(attachMenu, pickers) { attachMenu = false }
         if (!isBot && reasoningOpen) ReasoningOverlay(modelTitle, choices.find { it.id == shownReasoning }?.let { reasoningLabel(it.id, it.label) }.orEmpty(), choices, shownReasoning,
             onSelect = { pickedReasoning = it }, canChangeModel = !thread.running,
-            onOpenSettings = { reasoningOpen = false; openModelSheet(); pickedReasoning = null }, onDismiss = { reasoningOpen = false; applyPicked() })
+            fast = currentSpeed == "fast", onToggleFast = if (runtimeEnabled && currentModel?.supportsFast == true) ::toggleFast else null,
+            onOpenSettings = { reasoningOpen = false; openModelSheet(); applyPicked() }, onDismiss = { reasoningOpen = false; applyPicked() })
         TransientNotice(notice, Modifier.align(Alignment.TopCenter).statusBarsPadding())
     }
     if (!isBot && modelSheet) AdvancedSettingsSheet(caps.availableModels, sheetModel, { id ->
         sheetModel = id
         val levels = caps.reasoningChoices(id)
         if (levels.none { it.id == sheetReasoning }) sheetReasoning = caps.preferredReasoning(id)
-        if (sheetSpeed == "fast" && caps.models.none { it.id == id && it.supportsFast }) sheetSpeed = "standard"
+        if ((sheetSpeed ?: currentSpeed) == "fast" && caps.models.none { it.id == id && it.supportsFast }) sheetSpeed = "standard"
     }, caps.reasoningChoices(sheetModel), sheetReasoning, { sheetReasoning = it }, supportsFast = caps.models.any { it.id == sheetModel && it.supportsFast },
-        speed = sheetSpeed, onSpeed = { sheetSpeed = it }, runActive = sheetLocked, onDismiss = ::closeModelSheet)
+        speed = sheetSpeed ?: currentSpeed, onSpeed = { if (sheetLocked) setSpeed(it) else sheetSpeed = it },
+        runActive = sheetLocked, enabled = runtimeEnabled, onDismiss = ::closeModelSheet)
     if (askOpen && !isBot) AskSheet(vm.ask, thread.outcomeUnknown) { askOpen = false }
     panel?.let { tab -> SessionPanelSheet(vm, connected, tab == PanelTab.Files) { panel = null } }
     renaming?.let { initial ->

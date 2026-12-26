@@ -12,6 +12,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import java.util.UUID
 
+internal fun RemoteModel?.runtimeSpeed(value: String): String =
+    if (this?.supportsFast == true && (value == "fast" || value == "max")) "fast" else "standard"
+
 /** Application-scoped owner. A lifetime identity is the generation fence, never a wire sequence. */
 class DefaultRemoteDesktopRepository(
     private val vault: ConnectionVault,
@@ -893,9 +896,7 @@ class DefaultRemoteDesktopRepository(
             val choices = caps.reasoningChoices(selected)
             val reasoning = if (botSession) bot?.reasoning ?: session?.reasoningEffort else if (selected == null) null else session?.reasoningEffort
                 ?.takeIf { level -> choices.any { it.id == level } } ?: caps.preferredReasoning(selected) ?: "off"
-            val speed = (session?.speed ?: caps.defaults.speed).takeIf {
-                it == "standard" || it == "fast" && caps.models.find { m -> m.id == selected }?.supportsFast == true
-            } ?: "standard"
+            val speed = caps.models.find { it.id == selected }.runtimeSpeed(session?.speed ?: caps.defaults.speed)
             if (!botSession && selected != null) validateCapabilities(caps, selected, reasoning, speed)
             buildJsonObject {
             put("requestId", "${if (edit == null) "req" else "edit"}-${UUID.randomUUID()}"); put("sessionId", sessionId); put("text", text)
@@ -1355,13 +1356,14 @@ class DefaultRemoteDesktopRepository(
         val caps = _capabilities.value[connectionId] ?: RemoteCapabilities()
         val selected = modelId ?: session?.modelId ?: caps.preferredModel()?.id
         check(!thread(connectionId, sessionId).state.value.running ||
-            ((modelId == null || modelId == session?.modelId) && (speed == null || speed == (session?.speed ?: "standard")))) { "Cannot change model or speed while running" }
+            modelId == null || modelId == session?.modelId) { "Cannot change model while running" }
         require(selected != null) { "No model available" }
         validateCapabilities(caps, selected, reasoning, speed)
     }
     override suspend fun setSessionRuntime(connectionId: String, sessionId: String, modelId: String?, reasoningEffort: String?, speed: String?) {
         ready(); val (life, rpc) = active(connectionId)
         val patch = synchronized(lock) {
+            check(!isBot(connectionId, sessionId) && !thread(connectionId, sessionId).deleted)
             val previous = rawSessions[connectionId]?.find { it.id == sessionId }
             val caps = _capabilities.value[connectionId] ?: RemoteCapabilities()
             val switching = modelId != null && modelId != previous?.modelId
@@ -1370,7 +1372,7 @@ class DefaultRemoteDesktopRepository(
                     ?: caps.preferredReasoning(modelId) ?: "off"
             } else null
             val effectiveSpeed = speed ?: if (switching) {
-                (previous?.speed ?: caps.defaults.speed).takeIf { it == "standard" || caps.models.find { m -> m.id == modelId }?.supportsFast == true } ?: "standard"
+                caps.models.find { it.id == modelId }.runtimeSpeed(previous?.speed ?: caps.defaults.speed)
             } else null
             validateRuntime(connectionId, sessionId, modelId, effectiveReasoning, effectiveSpeed)
             buildJsonObject {

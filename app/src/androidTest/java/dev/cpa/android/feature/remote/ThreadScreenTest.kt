@@ -172,7 +172,31 @@ class ThreadScreenTest {
         compose.onNodeWithTag("advanced-reasoning").performClick()
         compose.onNodeWithText("低").performClick()
         compose.onNodeWithText("高级").performTouchInput { swipeDown(startY = top, endY = top + 1200f, durationMillis = 300) }
-        compose.waitUntil(5_000) { repo.calls.any { it.startsWith("runtime:m:LoW") } }
+        compose.waitUntil(5_000) { "runtime:null:LoW:null" in repo.calls }
+    }
+
+    @Test fun runningFastShortcutAndSheetWithoutReasoningUseLiveSpeed() {
+        val repo = object : UiFakeRepository() {
+            override suspend fun setSessionRuntime(connectionId: String, sessionId: String, modelId: String?, reasoningEffort: String?, speed: String?) {
+                super.setSessionRuntime(connectionId, sessionId, modelId, reasoningEffort, speed)
+                require(speed == "standard")
+                sessions.value = mapOf("c" to listOf(sessions.value.getValue("c").single().copy(speed = speed)))
+            }
+        }
+        repo.thread("s").value = RemoteThread("c", "s", running = true)
+        repo.capabilities.value = mapOf("c" to RemoteCapabilities(listOf(RemoteModel("m", supportsFast = true))))
+        repo.sessions.value = mapOf("c" to listOf(RemoteSession("s", "Task", "p", modelId = "m", speed = "max")))
+        route(repo)
+        compose.onNodeWithContentDescription("在 Desktop 上工作").performTextInput("/fast")
+        compose.onNodeWithText("快速").performClick()
+        compose.waitUntil(5_000) { "runtime:null:null:standard" in repo.calls }
+        compose.onNodeWithTag("composer-reasoning").performClick()
+        compose.onNodeWithText("模型").assertIsNotEnabled()
+        compose.onNodeWithText("速度").performClick()
+        compose.onNodeWithText("快速").performClick()
+        compose.waitUntil(5_000) { "runtime:null:null:fast" in repo.calls }
+        compose.onNodeWithText("好").performClick()
+        compose.onNodeWithText("标准").assertExists()
     }
 
     @Test fun rejectedReasoningPickReopensAtConfirmedValue() {

@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -172,7 +173,8 @@ internal fun ReasoningSlider(levels: List<RemoteReasoningOption>, selection: Str
 /** Blurred-looking overlay hosting the reasoning slider above the composer; tapping outside dismisses. */
 @Composable
 internal fun ReasoningOverlay(modelTitle: String, reasoningTitle: String, levels: List<RemoteReasoningOption>, selection: String?,
-    onSelect: (String) -> Unit, canChangeModel: Boolean = true, onOpenSettings: () -> Unit, onDismiss: () -> Unit) {
+    onSelect: (String) -> Unit, canChangeModel: Boolean = true, fast: Boolean = false, onToggleFast: (() -> Unit)? = null,
+    onOpenSettings: () -> Unit, onDismiss: () -> Unit) {
     val c = Cpa.colors
     androidx.activity.compose.BackHandler(onBack = onDismiss)
     Box(Modifier.fillMaxSize()) {
@@ -190,12 +192,17 @@ internal fun ReasoningOverlay(modelTitle: String, reasoningTitle: String, levels
                         CpaIcon(CpaIcons.ChevronRight, null, size = 16.dp, tint = c.secondaryLabel)
                     }
                 }
-                if (canChangeModel) Row(Modifier.pressable(onClick = onOpenSettings), verticalAlignment = Alignment.CenterVertically) {
+                if (canChangeModel) Row(Modifier.weight(1f, fill = false).pressable(onClick = onOpenSettings), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f, fill = false)) { modelText() }; Spacer(Modifier.width(8.dp)); reasoningText()
                 } else {
                     Box(Modifier.weight(1f, fill = false).clickable(remember { MutableInteractionSource() }, null) {}) { modelText() }
                     Spacer(Modifier.width(8.dp))
                     Box(Modifier.pressable(onClick = onOpenSettings)) { reasoningText() }
+                }
+                if (onToggleFast != null) Box(Modifier.size(48.dp).clip(CircleShape).testTag("reasoning-fast")
+                    .toggleable(fast) { onToggleFast() }, contentAlignment = Alignment.Center) {
+                    CpaIcon(CpaIcons.Bolt, stringResource(R.string.ui_composer_fast_title), size = 22.dp,
+                        tint = if (fast) c.accent else c.secondaryLabel)
                 }
             }
             ReasoningSlider(levels, selection, onSelect)
@@ -224,12 +231,10 @@ internal fun AdvancedSettingsSheet(models: List<RemoteModel>, modelId: String?, 
                     reasoningChoices.map { MenuOption(it.id, reasoningLabel(it.id, it.label)) }, reasoning, onReasoning,
                     enabled = enabled && reasoningChoices.isNotEmpty(), valueColor = c.label, modifier = Modifier.testTag("advanced-reasoning"))
             }
-            if (runActive) Text(stringResource(R.string.ui_advanced_active_run_hint), Modifier.padding(horizontal = 40.dp, vertical = 8.dp),
-                style = cpaText(13), color = c.secondaryLabel)
             if (supportsFast) Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 34.dp).fillMaxWidth().clip(CpaTokens.GroupShape).background(c.groupedRow)) {
                 FormMenuRow(stringResource(R.string.ui_advanced_speed), speedLabel(speed),
                     listOf(MenuOption("standard", speedLabel("standard")), MenuOption("fast", speedLabel("fast"))), speed, onSpeed,
-                    enabled = enabled && !runActive, valueColor = c.label, modifier = Modifier.testTag("advanced-speed"))
+                    enabled = enabled, valueColor = c.label, modifier = Modifier.testTag("advanced-speed"))
             }
         }
     }

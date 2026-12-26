@@ -126,6 +126,42 @@ class RemoteManagementViewModelTest {
             assertFalse(vm.composer.value.pending)
         } finally { Dispatchers.resetMain() }
     }
+    @Test fun runtimePicksStayOrderedAndFollowUpWaitsEvenAcrossRejection() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val base = FakeRemoteRepository()
+            base.state.value = base.state.value.copy(running = true)
+            base.sessions.value = mapOf("c" to listOf(RemoteSession("s", "Task", null, modelId = "m")))
+            val calls = mutableListOf<String>()
+            val gate = CompletableDeferred<Unit>()
+            val repo = object : RemoteDesktopRepository by base {
+                override val capabilities = kotlinx.coroutines.flow.MutableStateFlow(mapOf("c" to RemoteCapabilities(
+                    listOf(RemoteModel("m", supportsFast = true), RemoteModel("other", supportsFast = true)))))
+                override suspend fun setSessionRuntime(connectionId: String, sessionId: String, modelId: String?, reasoningEffort: String?, speed: String?) {
+                    calls += "$modelId:$reasoningEffort:$speed"
+                    gate.await()
+                    if (speed == "fast" && base.state.value.running) throw IllegalArgumentException()
+                }
+                override suspend fun sendFollowUp(connectionId: String, sessionId: String, text: String,
+                    references: List<SkillReference>, images: List<dev.cpa.android.core.attachments.LocalAttachment>) { calls += text }
+            }
+            val vm = RemoteThreadViewModel(saved(), repo)
+            vm.runtime(null, null, "fast", "m")
+            vm.runtime(null, "high", null, "m")
+            vm.runtime(null, null, "standard", "m")
+            vm.edit("next"); vm.send(); runCurrent()
+            assertEquals(listOf("null:null:fast"), calls)
+            assertEquals("standard", vm.composer.value.pendingSpeed)
+            gate.complete(Unit); advanceUntilIdle()
+            assertEquals(listOf("null:null:fast", "null:high:null", "null:null:standard", "next"), calls)
+            assertNull(vm.composer.value.pendingSpeed)
+            assertEquals(dev.cpa.android.R.string.session_invalid_parameters, vm.composer.value.error)
+            base.state.value = base.state.value.copy(running = false)
+            base.sessions.value = mapOf("c" to listOf(RemoteSession("s", "Task", null, modelId = "other")))
+            vm.runtime(null, "high", "fast", "m", idleSheet = true); runCurrent()
+            assertEquals("null:null:fast", calls.last())
+        } finally { Dispatchers.resetMain() }
+    }
     @Test fun restoredUnknownCannotChangeSettings() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {

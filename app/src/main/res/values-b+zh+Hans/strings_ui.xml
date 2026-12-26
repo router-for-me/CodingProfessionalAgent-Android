@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Copy mirrored from the iOS client string catalog (en / zh-Hans). -->
 <resources>
-    <string name="ui_advanced_active_run_hint">"会话运行中，仅可调整智能"</string>
     <string name="ui_advanced_model">"模型"</string>
     <string name="ui_advanced_reasoning">"智能"</string>
     <string name="ui_advanced_speed">"速度"</string>

@@ -354,11 +354,15 @@ class RemoteCapabilitiesRepositoryTest {
         assertEquals(JsonPrimitive(true), wire.lastArgs()[0].jsonObject["unread"])
         wire.event("session:run-status", """{"sessionId":"s","runId":"r","status":"running"}"""); runCurrent()
         val count = wire.calls.size
-        assertTrue(runCatching { repo.setSessionRuntime("c", "s", speed = "fast") }.isFailure)
+        assertTrue(runCatching { repo.setSessionRuntime("c", "s", speed = "max") }.isFailure)
         assertTrue(runCatching { repo.setSessionRuntime("c", "s", modelId = "other") }.isFailure)
         assertTrue(runCatching { repo.setSessionRuntime("c", "s", reasoningEffort = "ultra") }.isFailure)
         assertEquals(count, wire.calls.size)
         repo.setSessionRuntime("c", "s", reasoningEffort = "high")
+        repo.setSessionRuntime("c", "s", speed = "fast")
+        assertEquals(Json.parseToJsonElement("""[{"id":"s","speed":"fast"}]"""), wire.lastArgs())
+        repo.sendFollowUp("c", "s", "next")
+        assertEquals(JsonPrimitive("fast"), wire.lastArgs().single().jsonObject["speed"])
     }
     @Test fun modelWithoutReasoningResetsToOffAndFastFallsBack() = runTest {
         val wire = Wire()

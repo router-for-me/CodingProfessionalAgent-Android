@@ -10,6 +10,8 @@ import dev.cpa.android.data.repository.*
 import dev.cpa.android.core.network.Disconnected
 import dev.cpa.android.core.network.HttpFailure
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -137,7 +139,8 @@ class RemoteHomeViewModel(private val saved: SavedStateHandle, private val remot
 
 data class ForkChoices(val loading: Boolean = false, val branches: RemoteBranches = RemoteBranches(),
     val environments: List<RemoteProject> = emptyList(), @param:StringRes val error: Int? = null)
-data class ComposerState(val draft: String = "", val pending: Boolean = false, @param:StringRes val error: Int? = null, val unknown: Boolean = false)
+data class ComposerState(val draft: String = "", val pending: Boolean = false, @param:StringRes val error: Int? = null, val unknown: Boolean = false,
+    val pendingSpeed: String? = null)
 class RemoteThreadViewModel(private val saved: SavedStateHandle, private val remote: RemoteDesktopRepository) : ViewModel() {
     val connectionId: String = checkNotNull(saved["connectionId"])
     val sessionId: String = checkNotNull(saved["sessionId"])
@@ -172,7 +175,10 @@ class RemoteThreadViewModel(private val saved: SavedStateHandle, private val rem
     val capabilities = remote.capabilities
     private val mutable = MutableStateFlow(ComposerState(saved[draftKey] ?: "", unknown = saved.get<Boolean>(pendingKey) == true))
     val composer = mutable.asStateFlow()
+    private var runtimeUpdate: Job? = null
+    private var speedPick = 0L
     val editor = RemoteMessageEditor(saved, "$draftKey:edit", connectionId, sessionId, remote, viewModelScope,
+        awaitRuntime = { runtimeUpdate?.join() },
         blocked = { mutable.value.pending || mutable.value.unknown }, knownSkills = { skills.state.value.catalog.enabled(remote.capabilities.value[connectionId]?.defaults ?: RemoteDefaults()) })
     private val mutableForkChoices = MutableStateFlow(ForkChoices())
     val forkChoices = mutableForkChoices.asStateFlow()
@@ -293,6 +299,8 @@ class RemoteThreadViewModel(private val saved: SavedStateHandle, private val rem
         onAccepted()
         viewModelScope.launch {
             try {
+                runtimeUpdate?.join()
+                if (thread.value.outcomeUnknown || mutable.value.unknown) return@launch
                 val files = picked.filterNot { it.image }
                 val paths = if (files.isEmpty()) emptyList() else remote.uploadAttachments(connectionId, sessionId, files)
                 val prompt = dev.cpa.android.core.attachments.attachmentPrompt(payload.text, paths)
@@ -312,16 +320,19 @@ class RemoteThreadViewModel(private val saved: SavedStateHandle, private val rem
             finally { attachments.unlock(); saved[pendingKey] = mutable.value.unknown; mutable.update { it.copy(pending = false) } }
         }
     }
-    /** All test-panel mutations share the composer's pending/restore guard. */
+    private fun canManage() = !editor.state.value.pending && !editor.state.value.unknown && !thread.value.editAwaitingStart &&
+        !mutable.value.pending && !mutable.value.unknown && !thread.value.outcomeUnknown && !thread.value.loading &&
+        connections.value.any { it.id == connectionId && it.phase == ConnectionPhase.Connected }
+
     private fun manage(action: suspend () -> Unit) {
-        if (editor.state.value.pending || editor.state.value.unknown || thread.value.editAwaitingStart) return
-        if (mutable.value.pending || mutable.value.unknown || thread.value.outcomeUnknown || thread.value.loading) return
-        if (connections.value.none { it.id == connectionId && it.phase == ConnectionPhase.Connected }) return
+        if (!canManage()) return
         saved[pendingKey] = true
         mutable.update { it.copy(pending = true, error = null) }
         viewModelScope.launch {
-            try { action() }
-            catch (e: CancellationException) {
+            try {
+                runtimeUpdate?.join()
+                if (!thread.value.outcomeUnknown && !mutable.value.unknown) action()
+            } catch (e: CancellationException) {
                 mutable.update { it.copy(unknown = true) }
                 throw e
             } catch (e: Exception) {
@@ -342,14 +353,51 @@ class RemoteThreadViewModel(private val saved: SavedStateHandle, private val rem
         remote.deleteBot(connectionId, bot.id)
         onSuccess()
     }
-    fun runtime(modelId: String?, reasoning: String?, speed: String?, onApplied: () -> Unit = {}) = manage {
-        remote.setSessionRuntime(connectionId, sessionId, modelId, reasoning, speed)
-        onApplied()
+    // Keep picks ordered without locking the composer. Sends and edits join the tail before dispatch.
+    fun runtime(modelId: String?, reasoning: String?, speed: String?, originalModel: String? = null,
+        idleSheet: Boolean = false, onApplied: () -> Unit = {}) {
+        if (!canManage()) return
+        val previous = runtimeUpdate
+        val pick = if (!idleSheet && speed != null) ++speedPick else null
+        if (pick != null) mutable.update { it.copy(pendingSpeed = speed) }
+        saved[pendingKey] = true
+        runtimeUpdate = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                previous?.join()
+                val state = thread.value
+                if (state.outcomeUnknown || mutable.value.unknown || state.error == RemoteProblem.SessionDeleted ||
+                    state.loading || (idleSheet && state.running)) return@launch
+                val session = sessions.value[connectionId]?.find { it.id == sessionId } ?: return@launch
+                val caps = capabilities.value[connectionId] ?: return@launch
+                if (session.isBotSession || caps.botFor(sessionId, session.botId) != null) return@launch
+                val current = session.modelId ?: caps.preferredModel()?.id
+                val target = caps.availableModels.find { it.id == (modelId ?: current) } ?: return@launch
+                if (!idleSheet && originalModel != null && current != originalModel) return@launch
+                // An idle sheet may outlive a desktop model change. Only carry compatible edits forward.
+                val effort = reasoning.takeIf { modelId != null || originalModel == null || current == originalModel }
+                val currentSpeed = caps.models.find { it.id == current }.runtimeSpeed(session.speed ?: caps.defaults.speed)
+                val nextSpeed = if (modelId != null) target.runtimeSpeed(speed ?: currentSpeed)
+                    else speed?.takeIf { target.supportsFast && (!idleSheet || it != currentSpeed) }
+                if (modelId == null && effort == null && nextSpeed == null) return@launch
+                remote.setSessionRuntime(connectionId, sessionId, modelId, effort, nextSpeed)
+                if (pick == null || pick == speedPick) onApplied()
+            } catch (e: CancellationException) {
+                mutable.update { it.copy(unknown = true) }
+                throw e
+            } catch (e: Exception) {
+                mutable.update { it.copy(error = if (e is IllegalArgumentException) R.string.session_invalid_parameters
+                    else R.string.session_operation_failed, unknown = thread.value.outcomeUnknown) }
+            } finally {
+                if (pick == speedPick) mutable.update { it.copy(pendingSpeed = null) }
+                if (runtimeUpdate == coroutineContext[Job] && !mutable.value.pending) saved[pendingKey] = mutable.value.unknown
+            }
+        }
+        runtimeUpdate?.start()
     }
     fun rename(title: String) = manage { remote.renameSession(connectionId, sessionId, title) }
     fun runAction(action: RemoteRunAction) {
         if (thread.value.running) return
-        manage { remote.runAction(connectionId, sessionId, action) }
+        manage { if (!thread.value.running) remote.runAction(connectionId, sessionId, action) }
     }
     fun pin(pinned: Boolean) = manage { remote.setSessionPinned(connectionId, sessionId, pinned) }
     fun archive() = manage { remote.archiveSession(connectionId, sessionId) }

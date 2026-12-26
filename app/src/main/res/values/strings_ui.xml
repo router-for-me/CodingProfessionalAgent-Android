@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Copy mirrored from the iOS client string catalog (en / zh-Hans). -->
 <resources>
-    <string name="ui_advanced_active_run_hint">"Only reasoning can be adjusted while a run is active"</string>
     <string name="ui_advanced_model">"Model"</string>
     <string name="ui_advanced_reasoning">"Reasoning"</string>
     <string name="ui_advanced_speed">"Speed"</string>
