@@ -204,6 +204,9 @@
     <string name="reasoning_medium">"Medium"</string>
     <string name="reasoning_high">"High"</string>
     <string name="reasoning_xhigh">"Extra high"</string>
+    <string name="reasoning_max">"Max"</string>
+    <string name="reasoning_persistent">"Persistent"</string>
+    <string name="bot_persistent_unavailable">"This Bot’s model no longer supports Persistent. Edit the Bot and select another reasoning level or model."</string>
     <string name="speed_standard">"Standard"</string>
     <string name="speed_fast">"Fast"</string>
     <string name="accessibility_loading">Loading</string>

@@ -65,7 +65,7 @@ class RemoteNewThreadTest {
         assertNull(controller.state.value.projectId)
         assertNull(controller.state.value.branch)
         assertEquals("a", controller.state.value.modelId)
-        assertEquals("medium", controller.state.value.reasoning)
+        assertEquals("high", controller.state.value.reasoning)
     }
     @Test fun lateBranchResponseCannotLeakAcrossProjects() = runTest {
         val repo = Repo(); repo.branchWait = CompletableDeferred()

@@ -203,6 +203,9 @@
     <string name="reasoning_medium">"中"</string>
     <string name="reasoning_high">"高"</string>
     <string name="reasoning_xhigh">"极高"</string>
+    <string name="reasoning_max">"最高"</string>
+    <string name="reasoning_persistent">"持久"</string>
+    <string name="bot_persistent_unavailable">"此 Bot 的模型已不支持持久推理，请编辑 Bot 并选择其他推理等级或模型。"</string>
     <string name="speed_standard">"标准"</string>
     <string name="speed_fast">"快速"</string>
     <string name="accessibility_loading">加载中</string>

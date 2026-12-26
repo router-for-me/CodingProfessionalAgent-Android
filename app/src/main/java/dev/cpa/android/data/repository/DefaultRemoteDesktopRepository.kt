@@ -812,7 +812,7 @@ class DefaultRemoteDesktopRepository(
             val caps = _capabilities.value[connectionId] ?: RemoteCapabilities()
             val model = options.modelId ?: caps.preferredModel()?.id
             require(caps.models.isEmpty() || model != null) { "No enabled model" }
-            val reasoning = options.reasoningEffort ?: model?.let { caps.preferredReasoning(it) ?: "off" }
+            val reasoning = model?.let { caps.preferredReasoning(it, options.reasoningEffort) ?: "off" }
             val speed = if (options.speed == "fast" && caps.availableModels.any { it.id == model && it.supportsFast }) "fast" else "standard"
             if (model != null) validateCapabilities(caps, model, reasoning, speed)
             buildJsonObject {
@@ -893,11 +893,11 @@ class DefaultRemoteDesktopRepository(
             require(caps.models.isEmpty() || selected != null) { "No enabled model available" }
             if (modelId != null) validateRuntime(connectionId, sessionId, modelId, null, null)
             if (images.isNotEmpty()) require(caps.availableModels.any { it.id == selected && it.supportsImages }) { "Selected model does not support images" }
-            val choices = caps.reasoningChoices(selected)
-            val reasoning = if (botSession) bot?.reasoning ?: session?.reasoningEffort else if (selected == null) null else session?.reasoningEffort
-                ?.takeIf { level -> choices.any { it.id == level } } ?: caps.preferredReasoning(selected) ?: "off"
+            // A configured Bot overrides the delegated effort on the desktop, including edits.
+            if (bot?.reasoning == "persistent" && caps.persistentRevoked(bot.modelId)) throw BotPersistentUnavailable()
+            val reasoning = caps.runtimeReasoning(selected ?: caps.defaults.modelId, session?.reasoningEffort, bot, botSession)
             val speed = caps.models.find { it.id == selected }.runtimeSpeed(session?.speed ?: caps.defaults.speed)
-            if (!botSession && selected != null) validateCapabilities(caps, selected, reasoning, speed)
+            if (!botSession && selected != null && caps.models.isNotEmpty()) validateCapabilities(caps, selected, reasoning, speed)
             buildJsonObject {
             put("requestId", "${if (edit == null) "req" else "edit"}-${UUID.randomUUID()}"); put("sessionId", sessionId); put("text", text)
             put("userEntryId", edit?.entryId ?: UUID.randomUUID().toString());

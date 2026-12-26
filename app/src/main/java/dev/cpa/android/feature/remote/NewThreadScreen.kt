@@ -121,7 +121,7 @@ internal fun NewThreadRoute(controller: RemoteNewThreadController, icons: Map<St
         }
         AttachmentMenuOverlay(attachMenu, pickers) { attachMenu = false }
         if (reasoning) ReasoningOverlay(model?.label ?: stringResource(R.string.ui_common_default_model),
-            choices.find { it.id == state.reasoning }?.let { reasoningLabel(it.id, it.label) }.orEmpty(), choices, state.reasoning, controller::reasoning,
+            choices.find { it.id == state.reasoning }?.let { reasoningLabel(it) }.orEmpty(), choices, state.reasoning, controller::reasoning,
             onOpenSettings = { reasoning = false; focusManager.clearFocus(); advanced = true }, onDismiss = { reasoning = false })
         TransientNotice(notice, Modifier.align(Alignment.TopCenter).statusBarsPadding())
     }

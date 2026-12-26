@@ -93,11 +93,11 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
     val currentModelId = bot?.modelId?.takeIf(String::isNotEmpty) ?: session?.modelId?.takeIf(String::isNotEmpty) ?: caps.availableModels.find { it.id == caps.defaults.modelId }?.id
         ?: caps.availableModels.firstOrNull()?.id
     val currentModel = caps.models.find { it.id == currentModelId }
-    val choices = caps.reasoningChoices(currentModelId)
-    val currentReasoning = session?.reasoningEffort?.takeIf(String::isNotEmpty) ?: caps.defaults.reasoningLevel
+    val choices = caps.reasoningChoices(currentModelId, forBot = isBot)
+    val currentReasoning = caps.runtimeReasoning(currentModelId, session?.reasoningEffort, bot, isBot)
     val currentSpeed = currentModel.runtimeSpeed(composer.pendingSpeed ?: session?.speed ?: caps.defaults.speed)
     var pickedReasoning by rememberSaveable { mutableStateOf<String?>(null) }
-    val shownReasoning = pickedReasoning ?: currentReasoning
+    val shownReasoning = pickedReasoning?.takeIf { id -> choices.any { it.id == id } } ?: currentReasoning
     val runtimeEnabled = connected && !thread.editAwaitingStart && !thread.loading && !thread.outcomeUnknown && !composer.pending && !composer.unknown
     val commandEnabled = runtimeEnabled && !thread.running
     val modelTitle = currentModel?.label ?: currentModelId ?: stringResource(R.string.ui_common_default_model)
@@ -137,7 +137,7 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
         onStopOrDispose { vm.ask.close() }
     }
     fun applyPicked() {
-        pickedReasoning?.takeIf { it != currentReasoning }?.let { vm.runtime(null, it, null, currentModelId) }
+        shownReasoning?.takeIf { it != currentReasoning }?.let { vm.runtime(null, it, null, currentModelId) }
         pickedReasoning = null // Outside the picker, only display the desktop’s confirmed value.
     }
     fun setSpeed(speed: String) {
@@ -150,7 +150,7 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
     fun openModelSheet() {
         sheetLocked = thread.running
         sheetModel = currentModelId
-        sheetReasoning = shownReasoning?.takeIf { level -> caps.reasoningChoices(currentModelId).any { it.id == level } } ?: caps.preferredReasoning(currentModelId)
+        sheetReasoning = caps.preferredReasoning(currentModelId, shownReasoning)
         originalModel = sheetModel
         originalReasoning = sheetReasoning
         sheetSpeed = null
@@ -160,7 +160,7 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
         modelSheet = false
         if (sheetModel == null || (!sheetLocked && thread.running)) return
         val model = sheetModel.takeIf { it != originalModel }
-        val reasoning = (sheetReasoning ?: "off").takeIf { model != null || sheetReasoning != originalReasoning }
+        val reasoning = (caps.preferredReasoning(sheetModel, sheetReasoning) ?: "off").takeIf { model != null || sheetReasoning != originalReasoning }
         if (sheetLocked) {
             if (reasoning != null && originalModel == currentModelId) vm.runtime(null, reasoning, null, originalModel)
         } else if (model != null || reasoning != null || sheetSpeed != null) {
@@ -170,9 +170,9 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
     val title = bot?.name?.takeIf(String::isNotEmpty) ?: session?.title?.ifBlank { null } ?: stringResource(if (thread.loading && session == null) R.string.ui_thread_chat_title else R.string.ui_home_new_chat)
     val subtitleDetail = if (isBot) {
         val model = (currentModel?.label ?: currentModelId)?.takeIf(String::isNotEmpty)
-        val effort = bot?.reasoning ?: session?.reasoningEffort
+        val effort = currentReasoning
         if (model != null && !effort.isNullOrEmpty()) {
-            val label = reasoningLabel(effort, choices.find { it.id == effort }?.label ?: effort)
+            val label = reasoningLabel(effort, currentModel)
             "$model · $label"
         } else model
     } else project?.name
@@ -289,7 +289,7 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
             }
         }
         AttachmentMenuOverlay(attachMenu, pickers) { attachMenu = false }
-        if (!isBot && reasoningOpen) ReasoningOverlay(modelTitle, choices.find { it.id == shownReasoning }?.let { reasoningLabel(it.id, it.label) }.orEmpty(), choices, shownReasoning,
+        if (!isBot && reasoningOpen) ReasoningOverlay(modelTitle, choices.find { it.id == shownReasoning }?.let { reasoningLabel(it) }.orEmpty(), choices, shownReasoning,
             onSelect = { pickedReasoning = it }, canChangeModel = !thread.running,
             fast = currentSpeed == "fast", onToggleFast = if (runtimeEnabled && currentModel?.supportsFast == true) ::toggleFast else null,
             onOpenSettings = { reasoningOpen = false; openModelSheet(); applyPicked() }, onDismiss = { reasoningOpen = false; applyPicked() })
@@ -297,10 +297,9 @@ fun RemoteThreadRoute(vm: RemoteThreadViewModel, onForked: (String) -> Unit = {}
     }
     if (!isBot && modelSheet) AdvancedSettingsSheet(caps.availableModels, sheetModel, { id ->
         sheetModel = id
-        val levels = caps.reasoningChoices(id)
-        if (levels.none { it.id == sheetReasoning }) sheetReasoning = caps.preferredReasoning(id)
+        sheetReasoning = caps.preferredReasoning(id, sheetReasoning)
         if ((sheetSpeed ?: currentSpeed) == "fast" && caps.models.none { it.id == id && it.supportsFast }) sheetSpeed = "standard"
-    }, caps.reasoningChoices(sheetModel), sheetReasoning, { sheetReasoning = it }, supportsFast = caps.models.any { it.id == sheetModel && it.supportsFast },
+    }, caps.reasoningChoices(sheetModel), caps.preferredReasoning(sheetModel, sheetReasoning), { sheetReasoning = it }, supportsFast = caps.models.any { it.id == sheetModel && it.supportsFast },
         speed = sheetSpeed ?: currentSpeed, onSpeed = { if (sheetLocked) setSpeed(it) else sheetSpeed = it },
         runActive = sheetLocked, enabled = runtimeEnabled, onDismiss = ::closeModelSheet)
     if (askOpen && !isBot) AskSheet(vm.ask, thread.outcomeUnknown) { askOpen = false }

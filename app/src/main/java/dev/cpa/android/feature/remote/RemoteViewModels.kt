@@ -316,6 +316,7 @@ class RemoteThreadViewModel(private val saved: SavedStateHandle, private val rem
                 saved[pendingKey] = true
                 throw e
             }
+            catch (_: BotPersistentUnavailable) { mutable.update { it.copy(error = R.string.bot_persistent_unavailable) } }
             catch (e: Exception) { mutable.update { it.copy(error = R.string.send_failed_unknown, unknown = e !is IllegalArgumentException) } }
             finally { attachments.unlock(); saved[pendingKey] = mutable.value.unknown; mutable.update { it.copy(pending = false) } }
         }

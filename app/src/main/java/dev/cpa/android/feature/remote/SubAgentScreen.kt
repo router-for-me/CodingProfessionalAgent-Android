@@ -69,7 +69,7 @@ internal fun SubAgentRoute(vm: RemoteThreadViewModel, agentId: String, icons: Ma
                     if (record != null) {
                         val model = caps.models.find { it.id == record.modelId }
                         val parts = listOf("${subAgentStatus(record.status)} ${formatTurnDuration(record.elapsed(now))}", model?.label ?: record.modelId,
-                            record.reasoningEffort?.takeIf(String::isNotEmpty)?.let { effort -> reasoningLabel(effort, model?.reasoningLevels?.find { it.id == effort }?.label ?: effort) }.orEmpty())
+                            record.reasoningEffort?.takeIf(String::isNotEmpty)?.let { effort -> reasoningLabel(effort, model) }.orEmpty())
                             .filter(String::isNotEmpty)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(parts.joinToString(" · "), style = cpaText(13), color = c.secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))

@@ -227,8 +227,8 @@ internal fun AdvancedSettingsSheet(models: List<RemoteModel>, modelId: String?, 
                     modifier = Modifier.testTag("advanced-model"))
                 FormDivider()
                 FormMenuRow(stringResource(R.string.ui_advanced_reasoning),
-                    reasoningChoices.find { it.id == reasoning }?.let { reasoningLabel(it.id, it.label) } ?: defaultLabel,
-                    reasoningChoices.map { MenuOption(it.id, reasoningLabel(it.id, it.label)) }, reasoning, onReasoning,
+                    reasoningChoices.find { it.id == reasoning }?.let { reasoningLabel(it) } ?: defaultLabel,
+                    reasoningChoices.map { MenuOption(it.id, reasoningLabel(it)) }, reasoning, onReasoning,
                     enabled = enabled && reasoningChoices.isNotEmpty(), valueColor = c.label, modifier = Modifier.testTag("advanced-reasoning"))
             }
             if (supportsFast) Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 34.dp).fillMaxWidth().clip(CpaTokens.GroupShape).background(c.groupedRow)) {

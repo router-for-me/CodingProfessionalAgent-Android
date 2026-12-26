@@ -100,6 +100,22 @@ class BotViewsTest {
         compose.runOnIdle { assertEquals(row, deleted) }
     }
 
+    @Test fun revokedPersistentCanBeReplacedBeforeSavingBot() {
+        var result: BotInput? = null
+        compose.setContent { CpaTheme {
+            BotFormSheet(listOf(desktop), "a", bot.copy(reasoning = "persistent"), false, null, {}, {}) { _, input, patch ->
+                assertTrue(patch)
+                result = input
+            }
+        } }
+        compose.onNodeWithText("no longer supports Persistent", substring = true).assertExists()
+        compose.onNodeWithText("Persistent").performClick()
+        compose.onNodeWithText("High").performClick()
+        compose.onNodeWithText("no longer supports Persistent", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Save Changes").performClick()
+        compose.runOnIdle { assertEquals("high", result?.reasoning) }
+    }
+
     @Test fun createRequiresExplicitReselectionAfterDisconnectAndUsesNewDefaults() {
         val other = desktop.copy(id = "b", name = "Studio", capabilities = desktop.capabilities.copy(defaults = RemoteDefaults()))
         val targets = mutableStateOf(listOf(desktop, other))

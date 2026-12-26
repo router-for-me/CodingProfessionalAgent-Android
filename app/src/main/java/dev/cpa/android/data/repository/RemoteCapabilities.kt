@@ -2,7 +2,14 @@ package dev.cpa.android.data.repository
 
 import kotlinx.serialization.json.*
 
-data class RemoteReasoningOption(val id: String, val label: String = id)
+private val reasoningOrder = listOf("off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent")
+
+internal class BotPersistentUnavailable : IllegalArgumentException()
+
+data class RemoteReasoningOption(val id: String, val label: String = id, val requestValue: String? = null,
+    val labelKey: String? = null) {
+    fun matches(value: String) = id.trim().equals(value.trim(), true) || requestValue?.trim().equals(value.trim(), true)
+}
 data class RemoteModel(val id: String, val label: String = id, val supportsFast: Boolean = false,
     val reasoningLevels: List<RemoteReasoningOption> = emptyList(), val supportsImages: Boolean = false, val contextWindow: Double = 0.0)
 data class RemoteDefaults(val modelId: String? = null, val reasoningLevel: String? = null,
@@ -23,12 +30,28 @@ data class RemoteCapabilities(val models: List<RemoteModel> = emptyList(), val d
         val enabled = if (defaults.enableAll) models else models.filter { it.id !in defaults.disabledModels }
         return enabled.sortedBy { defaults.modelOrder.indexOf(it.id).takeIf { rank -> rank >= 0 } ?: Int.MAX_VALUE }
     }
-    fun reasoningChoices(modelId: String?): List<RemoteReasoningOption> = models.find { it.id == modelId }?.reasoningLevels.orEmpty()
-        .filter { !it.id.equals("ultra", true) && (defaults.enableAll || defaults.enabledReasoningLevels[modelId]?.contains(it.id) != false) }
+    fun reasoningChoices(modelId: String?, forBot: Boolean = false): List<RemoteReasoningOption> {
+        val allowed = if (forBot || defaults.enableAll) null else defaults.enabledReasoningLevels[modelId]
+        val choices = models.find { it.id == modelId }?.reasoningLevels.orEmpty()
+            .filter { it.id.isNotBlank() && !it.id.equals("ultra", true) && allowed?.contains(it.id) != false }
+            .distinctBy { it.id }
+        return if (forBot) choices else choices.sortedBy { reasoningOrder.indexOf(it.id).takeIf { rank -> rank >= 0 } ?: Int.MAX_VALUE }
+    }
     fun preferredModel(): RemoteModel? = availableModels.find { it.id == defaults.modelId } ?: availableModels.firstOrNull()
-    fun preferredReasoning(modelId: String?): String? {
-        val choices = reasoningChoices(modelId)
-        return choices.find { it.id == defaults.reasoningLevel }?.id ?: choices.find { it.id == "medium" }?.id ?: choices.lastOrNull()?.id
+    fun preferredReasoning(modelId: String?, requested: String? = null, forBot: Boolean = false): String? {
+        val choices = reasoningChoices(modelId, forBot)
+        choices.find { it.id == requested }?.let { return it.id }
+        choices.find { it.id == defaults.reasoningLevel }?.let { return it.id }
+        val pool = choices.filterNot { it.matches("persistent") }.ifEmpty { choices }
+        return pool.getOrNull(if (forBot) 0 else pool.size / 2)?.id
+    }
+    fun runtimeReasoning(modelId: String?, stored: String?, bot: RemoteBot?, botSession: Boolean): String? {
+        bot?.reasoning?.takeIf { it.isNotBlank() }?.let { return it }
+        if (models.none { it.id == modelId }) return stored
+        return preferredReasoning(modelId, stored, botSession) ?: stored?.let { "off" }
+    }
+    fun persistentRevoked(modelId: String?) = models.any { model ->
+        model.id == modelId && model.reasoningLevels.none { it.id == "persistent" }
     }
 }
 internal fun JsonObject.string(key: String) = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -39,7 +62,8 @@ internal fun parseRemoteModels(value: JsonElement): List<RemoteModel> = (value a
     RemoteModel(id, obj.string("label") ?: id, (obj["supportsFast"] as? JsonPrimitive)?.booleanOrNull == true,
         (obj["reasoningLevels"] as? JsonArray).orEmpty().mapNotNull { level ->
             val option = level as? JsonObject ?: return@mapNotNull null
-            option.string("id")?.let { key -> RemoteReasoningOption(key, option.string("fallbackLabel") ?: option.string("label") ?: key) }
+            option.string("id")?.let { key -> RemoteReasoningOption(key, option.string("fallbackLabel") ?: option.string("label") ?: key,
+                option.string("requestValue"), option.string("labelKey")) }
         }, obj["input"].strings().contains("image"), obj["contextWindow"].positiveNumber() ?: 0.0)
 }
 internal fun parseRemoteDefaults(value: JsonElement): RemoteDefaults {

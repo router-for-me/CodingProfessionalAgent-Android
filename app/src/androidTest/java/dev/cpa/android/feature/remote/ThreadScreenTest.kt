@@ -170,7 +170,7 @@ class ThreadScreenTest {
         compose.onNodeWithContentDescription("在 Desktop 上工作").performTextInput("/model")
         compose.onNodeWithText("模型").performClick()
         compose.onNodeWithTag("advanced-reasoning").performClick()
-        compose.onNodeWithText("低").performClick()
+        compose.onNodeWithText("远端默认标签").performClick()
         compose.onNodeWithText("高级").performTouchInput { swipeDown(startY = top, endY = top + 1200f, durationMillis = 300) }
         compose.waitUntil(5_000) { "runtime:null:LoW:null" in repo.calls }
     }

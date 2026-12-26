@@ -156,6 +156,51 @@ class RemoteCapabilitiesRepositoryTest {
         assertEquals(1, writes())
     }
 
+    @Test fun persistentUsesCatalogIdsAndBotsIgnoreComposerAllowlist() {
+        val models = parseRemoteModels(Json.parseToJsonElement("""[{"id":"m","reasoningLevels":[
+            {"id":"persistent"},{"id":"high"},{"id":"low"},{"id":"high"},{"id":"ultra"},
+            {"id":"alias","requestValue":"persistent","labelKey":"composer.reasoning.persistent"}]}]"""))
+        val caps = RemoteCapabilities(models)
+        assertEquals(listOf("low", "high", "persistent", "alias"), caps.reasoningChoices("m").map { it.id })
+        assertEquals("high", caps.preferredReasoning("m"))
+        assertEquals("alias", caps.preferredReasoning("m", "alias"))
+        val limited = caps.copy(defaults = RemoteDefaults(reasoningLevel = "persistent", enableAll = false,
+            enabledReasoningLevels = mapOf("m" to setOf("low"))))
+        assertEquals("low", limited.preferredReasoning("m", "persistent"))
+        assertEquals("persistent", limited.preferredReasoning("m", forBot = true))
+    }
+
+    @Test fun onlyPersistentIsDelegatedAndRevokedSessionEffortFallsBack() = runTest {
+        val wire = Wire().apply {
+            models = """[{"id":"m","reasoningLevels":[{"id":"persistent"}]}]"""
+            sessions = """[{"id":"s","modelId":"m"}]"""
+        }
+        val repo = DefaultRemoteDesktopRepository(Vault(), backgroundScope) { wire }
+        runCurrent(); repo.onForeground(); runCurrent()
+        repo.send("c", "s", "first")
+        assertEquals(JsonPrimitive("persistent"), wire.lastArgs().single().jsonObject["reasoningEffort"])
+        wire.models = """[{"id":"m","reasoningLevels":[{"id":"low"}]}]"""
+        wire.sessions = """[{"id":"s","modelId":"m","reasoningEffort":"persistent"}]"""
+        repo.refresh("c")
+        repo.send("c", "s", "next")
+        assertEquals(JsonPrimitive("low"), wire.lastArgs().single().jsonObject["reasoningEffort"])
+    }
+
+    @Test fun revokedBotPersistentBlocksDelegationAndEditBeforeRpc() = runTest {
+        val wire = Wire().apply {
+            bots = """[{"id":"b","sessionId":"s","modelId":"m","reasoningEffort":"persistent"}]"""
+            snapshot = """{"entries":[{"id":"u","kind":"user","text":"first"}]}"""
+        }
+        val repo = DefaultRemoteDesktopRepository(Vault(), backgroundScope) { wire }
+        runCurrent(); repo.onForeground(); runCurrent()
+        repo.openThread("c", "s")
+        val count = wire.calls.size
+        assertTrue(runCatching { repo.send("c", "s", "next") }.exceptionOrNull() is BotPersistentUnavailable)
+        assertTrue(runCatching { repo.editMessage("c", "s", "u", "edited", emptyList()) }.exceptionOrNull() is BotPersistentUnavailable)
+        assertFalse(repo.observeThread("c", "s").value.outcomeUnknown)
+        assertEquals(count, wire.calls.size)
+    }
+
     @Test fun botMessagesQueueWithoutProjectOrSpeedAndSilentRunsStayRead() = runTest {
         val wire = Wire().apply {
             bots = """[{"id":"b","sessionId":"s","modelId":"m","reasoningEffort":"high"}]"""
@@ -386,7 +431,7 @@ class RemoteCapabilitiesRepositoryTest {
         repo.send("c", "s", "hello")
         val payload = wire.lastArgs()[0].jsonObject
         assertEquals(JsonPrimitive("m"), payload["modelId"])
-        assertEquals(JsonPrimitive("medium"), payload["reasoningEffort"])
+        assertEquals(JsonPrimitive("high"), payload["reasoningEffort"])
         assertEquals(JsonPrimitive("standard"), payload["speed"])
     }
     @Test fun successfulMetadataMutationsProjectWithoutWaitingForBroadcast() = runTest {

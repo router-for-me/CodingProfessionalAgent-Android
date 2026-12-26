@@ -135,10 +135,6 @@ private fun BotRow(item: HomeBot, onOpen: () -> Unit, onTogglePause: () -> Unit,
 internal data class BotDesktop(val id: String, val name: String, val capabilities: RemoteCapabilities, val available: Boolean)
 
 private fun RemoteCapabilities.defaultBotModel() = preferredModel()?.id ?: defaults.modelId.orEmpty()
-private fun RemoteCapabilities.defaultBotReasoning(model: String): String? {
-    val choices = reasoningChoices(model)
-    return choices.find { it.id == defaults.reasoningLevel }?.id ?: choices.firstOrNull()?.id
-}
 
 @Composable
 internal fun BotFormSheet(desktops: List<BotDesktop>, defaultClientId: String?, bot: RemoteBot?,
@@ -154,9 +150,11 @@ internal fun BotFormSheet(desktops: List<BotDesktop>, defaultClientId: String?, 
     var name by rememberSaveable { mutableStateOf(bot?.name.orEmpty()) }
     var prompt by rememberSaveable { mutableStateOf(bot?.systemPrompt.orEmpty()) }
     var model by rememberSaveable { mutableStateOf(if (editing) bot.modelId.orEmpty() else caps.defaultBotModel()) }
-    var reasoning by rememberSaveable { mutableStateOf(if (editing) bot.reasoning else caps.defaultBotReasoning(model)) }
+    var reasoning by rememberSaveable { mutableStateOf(if (editing) bot.reasoning else caps.preferredReasoning(model, forBot = true)) }
     var editedReasoning by rememberSaveable { mutableStateOf(false) }
-    val choices = caps.reasoningChoices(model)
+    val choices = caps.reasoningChoices(model, forBot = true)
+    val revoked = editing && model == originalModel && reasoning == "persistent" && caps.persistentRevoked(model)
+    val resolved = caps.preferredReasoning(model, reasoning, forBot = true)
     val known = caps.models.find { it.id == model }
     val fallback = stringResource(R.string.ui_common_default_model)
     val models = caps.availableModels.map { MenuOption(it.id, it.label) }.toMutableList()
@@ -174,7 +172,7 @@ internal fun BotFormSheet(desktops: List<BotDesktop>, defaultClientId: String?, 
                 if (active == null || !canSubmit) return@GlassTextButton
                 // An omitted reasoning patch preserves an unknown or inherited desktop value; null can also mean clear.
                 val patch = !editing || ((model.trim() != originalModel || editedReasoning) && known != null)
-                val level = if (!patch) bot.reasoning else choices.find { it.id == reasoning?.trim() }?.id ?: choices.firstOrNull()?.id
+                val level = if (!patch) bot.reasoning else resolved
                 onSubmit(active.id, BotInput(name.trim(), model.trim(), level, prompt), patch)
             }, enabled = canSubmit, emphasized = true)
         })
@@ -187,7 +185,7 @@ internal fun BotFormSheet(desktops: List<BotDesktop>, defaultClientId: String?, 
                         val target = desktops.find { it.id == id } ?: return@FormMenuRow
                         clientId = id
                         model = target.capabilities.defaultBotModel()
-                        reasoning = target.capabilities.defaultBotReasoning(model)
+                        reasoning = target.capabilities.preferredReasoning(model, forBot = true)
                         onClearError()
                     }, enabled = !submitting && desktops.isNotEmpty())
                 }
@@ -199,21 +197,22 @@ internal fun BotFormSheet(desktops: List<BotDesktop>, defaultClientId: String?, 
                 FormMenuRow(stringResource(R.string.bot_model), models.find { it.value == model }?.title ?: fallback, models, model, { next ->
                     if (model != next) {
                         model = next
-                        val levels = caps.reasoningChoices(next)
-                        if (levels.none { it.id == reasoning } && caps.models.any { it.id == next }) reasoning = levels.firstOrNull()?.id
+                        if (caps.models.any { it.id == next }) reasoning = caps.preferredReasoning(next, reasoning, forBot = true)
                     }
                 }, enabled = !submitting && models.any { it.value.isNotBlank() })
-                if (choices.isNotEmpty()) {
+                if (choices.isNotEmpty() || revoked) {
                     FormDivider()
-                    val options = choices.map { MenuOption(it.id, reasoningLabel(it.id, it.label)) }.toMutableList()
-                    if (editing && reasoning.isNullOrEmpty()) options.add(0, MenuOption("", fallback))
-                    val selected = options.find { it.value == reasoning } ?: options.first()
+                    val options = choices.map { MenuOption(it.id, reasoningLabel(it)) }.toMutableList()
+                    if (revoked) options.add(0, MenuOption("persistent", stringResource(R.string.reasoning_persistent)))
+                    if (editing && (reasoning.isNullOrEmpty() || choices.isEmpty())) options.add(0, MenuOption("", stringResource(R.string.ui_common_default)))
+                    val selected = options.find { it.value == reasoning.orEmpty() } ?: options.find { it.value == resolved } ?: options.first()
                     FormMenuRow(stringResource(R.string.bot_reasoning), selected.title, options, selected.value, {
                         reasoning = it
                         editedReasoning = true
                     }, enabled = !submitting)
                 }
             }
+            if (revoked) FormFooter(stringResource(R.string.bot_persistent_unavailable), color = c.red)
             FormSectionHeader(stringResource(R.string.bot_prompt))
             FormGroup { BotField(prompt, { prompt = it }, stringResource(R.string.bot_prompt_placeholder), !submitting, multiline = true) }
             if (error != null) Text(error, Modifier.padding(horizontal = 32.dp, vertical = 14.dp), style = cpaText(14), color = c.red)

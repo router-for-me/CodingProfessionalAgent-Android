@@ -92,7 +92,7 @@ D 另有 `session:delete`，iOS 此 DesktopClient 没有调用，不要将监听
 - ConversationEntry：id,kind(user/assistant/toolResult/compaction/未知),createdAt,content[],status?,stopReason?,errorMessage?,usage.totalTokens?,toolCallId?,toolName?,isError,interrupted,summary?,pendingStatus?,skillReferences?,completedAt?,pausedMs?,displayMetadata?。
 - ContentBlock：`{type:"text",text}`、`{type:"thinking",thinking}`、`{type:"image",mimeType,data}`、`{type:"toolCall",id,name,arguments:任意JSON}`。未知类型不得使整会话失败。
 - SubAgentRecord：id,parentSessionId,sessionId,name,modelId,status,createdAt,updatedAt，以及 color/icon/reasoningEffort/speed/parentToolCallId/errorMessage/completedAt/pausedMs 可选；queued/running 视为活跃。子会话 ID 优先 sessionId，否则 agent id。
-- RemoteModel：id,label,supportsFast,reasoningLevels[{id,fallbackLabel?}],contextWindow,input[]；`input` 含 image 才支持图片。app-state.settings 下读取 modelId/reasoningLevel/speed/modelSettings/skills。模型顺序与禁用、reasoning 过滤属于 UI 策略；iOS 全禁用时回退全部模型，并过滤 ultra，不是 wire 约束。
+- RemoteModel：id,label,supportsFast,reasoningLevels[{id,fallbackLabel?,requestValue?,labelKey?}],contextWindow,input[]；`input` 含 image 才支持图片。app-state.settings 下读取 modelId/reasoningLevel/speed/modelSettings/skills。推理等级发送目录 id 而非 requestValue；常规会话按启用列表过滤，Bot 使用模型自身等级。模型顺序与禁用、reasoning 过滤属于 UI 策略；iOS 全禁用时回退全部模型，并过滤 ultra，不是 wire 约束。
 
 ## 4. 事件与会话合并（确认 iOS 行为，非理想化协议）
 

@@ -84,7 +84,8 @@ class RemoteMessageEditor(private val saved: SavedStateHandle, private val key: 
             } catch (e: Exception) {
                 val rejected = e is IllegalArgumentException || e.message == "Remote request rejected"
                 mutable.update { it.copy(unknown = !rejected || thread.value.outcomeUnknown,
-                    error = if (rejected) R.string.edit_rejected else R.string.edit_outcome_unknown) }
+                    error = if (e is BotPersistentUnavailable) R.string.bot_persistent_unavailable
+                        else if (rejected) R.string.edit_rejected else R.string.edit_outcome_unknown) }
             } finally { mutable.update { it.copy(pending = false) }; persist() }
         }
     }
